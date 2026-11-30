@@ -5,7 +5,7 @@
 // Tek aday varsa başvuruya yazılır: randevu tarihi + saati, PNR = randevu referansı, ofis = "VFS <şehir>", işlem = VFS (boşsa);
 // durum "Atama/Randevu Bekliyor" ise "Evrak Topluyor" olur. Randevu mailini evrakmail.js gönderir (iDATA'daki gibi). Ücret yazılmaz.
 // Pasaport numarası PDF'te yıldızlıdır (U2xxxxxx18) — eşleşmede kullanılmaz.
-const { normTr, titleCaseTr, dmy, trHas, statusLabels } = require('./tr');
+const { normTr, titleCaseTr, dmy, trHas, statusLabels, normEmail } = require('./tr');
 
 const COUNTRIES = ['Fransa', 'İtalya', 'İspanya', 'Hollanda', 'Belçika', 'Avusturya', 'Yunanistan', 'Portekiz', 'Polonya', 'Çekya', 'Macaristan', 'İsviçre', 'Danimarka', 'İsveç', 'Norveç', 'Finlandiya', 'Almanya', 'Malta', 'Letonya', 'Litvanya', 'Estonya', 'Slovakya', 'Slovenya', 'Hırvatistan', 'Lüksemburg', 'İzlanda', 'İngiltere'];
 const CITIES = ['İzmir', 'İstanbul', 'Ankara', 'Antalya', 'Bursa', 'Gaziantep', 'Trabzon', 'Adana', 'Edirne'];
@@ -60,6 +60,16 @@ const handleVfs = async ({ db, vfs }) => {
   const now = new Date().toISOString();
   const office = `VFS${vfs.city ? ` ${vfs.city}` : ''}`;
   const lines = [];
+  const mailOn = settings.autoSureliMail !== false;
+  // Kişi başına randevu maili durumu (gelenmail.js ile aynı kurallar): ayarda kapalı / başvuruda kapalı / e-posta yok / gider
+  const mailNote = async (v) => {
+    if (!mailOn) return '⏸ randevu maili kapalı (Ayarlar)';
+    if (v.autoMailOff) return '⏸ bu başvuruda otomatik mail kapalı';
+    let to = '';
+    try { if (v.customerId != null && v.customerId !== '') { const c = await db.collection('customers').doc(String(v.customerId)).get(); to = normEmail((c.exists && c.data().email) || ''); } } catch { /* müşteri okunamadı */ }
+    to = to || normEmail(v.customerEmail || '');
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) ? `✉️ randevu maili 15 dk içinde gider: ${esc(to)}` : '⚠️ e-postası yok, randevu maili gitmez';
+  };
   for (const p of vfs.people) {
     const row = { name: p.name, pnr: p.ref || vfs.group, purpose: vfs.country || '', office };
     const hits = matchVisas(row, visas);
@@ -82,10 +92,9 @@ const handleVfs = async ({ db, vfs }) => {
     await v.ref.set(patch, { merge: true });
     Object.assign(v, patch);
     const yakin = hits.yakin ? `\n   🔎 ad birebir değil: VFS'te "${esc(titleCaseTr(p.name))}", CRM'de "${esc(titleCaseTr(v.customerName))}" — kontrol edin` : '';
-    lines.push(`✅ *${esc(titleCaseTr(v.customerName))}* — randevu işlendi${old}, ref ${esc(row.pnr)}${durum}${yakin}`);
+    lines.push(`✅ *${esc(titleCaseTr(v.customerName))}* — randevu işlendi${old}, ref ${esc(row.pnr)}${durum}${yakin}\n   ${await mailNote(v)}`);
   }
-  const mailOn = settings.autoSureliMail !== false;
-  return `${head}\n\n${lines.join('\n')}\n\n✉️ ${mailOn ? 'Randevu maili 15 dakika içinde müşteriye gider (e-postası olanlara).' : 'Randevu maili kapalı (Ayarlar).'}`;
+  return `${head}\n\n${lines.join('\n')}`;
 };
 
 module.exports = { parseVfs, pdfText, handleVfs, hm24 };
