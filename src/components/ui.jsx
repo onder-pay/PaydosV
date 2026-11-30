@@ -1,5 +1,5 @@
 // Ortak ekran parçaları: form stilleri, bildirim (Toast), tarih seçici, kart/modal kutuları
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { normalizeTr, fullNameTr } from '../lib/turkish.js';
 import { travelCheck, TC_ICON, TC_COLOR } from '../lib/travel.js';
 import { formatDate } from '../lib/format.js';
@@ -340,4 +340,73 @@ export function CustomerNameInput({ value, onChange, onPick, customers, placehol
             </div>))}
         </div>)}
     </div>);
+}
+
+// 📸 Belge kamerası: canlı arka kamera + pasaport ölçüsünde (ID-3, 125×88 mm) çerçeve. Çekilen fotoğraf YALNIZ çerçevenin içinden kesilir
+// (kenarlardaki masa/el/arka plan girmez). onShot(dataUrl JPEG) ile döner. Kamera açılamazsa (izin yok / desteklenmiyor) dosyadan seçilebilir.
+export function DocCamera({ title = 'Pasaport', ratio = 125 / 88, onShot, onClose }) {
+  const videoRef = useRef(null), boxRef = useRef(null), frameRef = useRef(null), streamRef = useRef(null);
+  const [err, setErr] = useState('');
+  const [ready, setReady] = useState(false);
+  const [fsz, setFsz] = useState({ w: 0, h: 0 }); // çerçeve: ekrana sığan en büyük pasaport oranlı dikdörtgen
+  useEffect(() => {
+    const fit = () => { const b = boxRef.current; if (!b) return; const w = Math.min(b.clientWidth * 0.92, (b.clientHeight - 60) * ratio); setFsz({ w, h: w / ratio }); };
+    fit(); window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [ratio]);
+  useEffect(() => {
+    let stop = false;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Bu tarayıcı kamerayı desteklemiyor');
+        const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+        if (stop) { st.getTracks().forEach(t => t.stop()); return; }
+        streamRef.current = st;
+        if (videoRef.current) { videoRef.current.srcObject = st; await videoRef.current.play().catch(() => {}); }
+      } catch (e) {
+        setErr(/denied|permission|notallowed/i.test(`${e.name} ${e.message}`) ? 'Kamera izni verilmedi — tarayıcı ayarlarından bu siteye kamera izni verin.' : `Kamera açılamadı: ${e.message || e.name}`);
+      }
+    })();
+    return () => { stop = true; streamRef.current?.getTracks().forEach(t => t.stop()); };
+  }, []);
+  const shoot = () => {
+    const v = videoRef.current, box = boxRef.current, fr = frameRef.current;
+    if (!v || !box || !fr || !v.videoWidth) return;
+    // Görüntü kutuyu "cover" ile dolduruyor: çerçevenin ekrandaki yerini videonun gerçek piksellerine çevir
+    const b = box.getBoundingClientRect(), f = fr.getBoundingClientRect();
+    const scale = Math.max(b.width / v.videoWidth, b.height / v.videoHeight);
+    const ox = (b.width - v.videoWidth * scale) / 2, oy = (b.height - v.videoHeight * scale) / 2;
+    const sx = (f.left - b.left - ox) / scale, sy = (f.top - b.top - oy) / scale, sw = f.width / scale, sh = f.height / scale;
+    const W = Math.min(1400, Math.round(sw)), H = Math.round(W / ratio);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, W, H);
+    streamRef.current?.getTracks().forEach(t => t.stop());
+    onShot?.(c.toDataURL('image/jpeg', 0.9));
+  };
+  const pickFile = (file) => { if (!file) return; const r = new FileReader(); r.onload = () => onShot?.(r.result); r.readAsDataURL(file); };
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 1200, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#fff' }}>
+        <b style={{ fontSize: '15px' }}>📸 {title}</b>
+        <button onClick={onClose} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '8px', color: '#fff', padding: '8px 12px', fontSize: '14px', cursor: 'pointer' }}>✕ Kapat</button>
+      </div>
+      <div ref={boxRef} style={{ position: 'relative', flex: 1, overflow: 'hidden' }}>
+        <video ref={videoRef} playsInline muted autoPlay onLoadedMetadata={() => setReady(true)} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+        {!err && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+            <div ref={frameRef} style={{ width: `${fsz.w}px`, height: `${fsz.h}px`, border: '3px solid #fff', borderRadius: '10px', boxShadow: '0 0 0 9999px rgba(0,0,0,0.6)' }} />
+          </div>
+        )}
+        {!err && <div style={{ position: 'absolute', left: 0, right: 0, bottom: '14px', textAlign: 'center', color: '#fff', fontSize: '13px', textShadow: '0 1px 3px #000' }}>{title} sayfasını çerçeveye tam oturtun</div>}
+        {err && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', color: '#fca5a5', textAlign: 'center', fontSize: '14px' }}>{err}</div>}
+      </div>
+      <div style={{ padding: '16px', display: 'flex', gap: '12px', justifyContent: 'center', alignItems: 'center' }}>
+        <label style={{ padding: '10px 14px', background: 'rgba(255,255,255,0.12)', borderRadius: '10px', color: '#cbd5e1', fontSize: '13px', cursor: 'pointer' }}>
+          📁 Dosyadan
+          <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+        {!err && <button onClick={shoot} disabled={!ready} aria-label="Fotoğraf çek" style={{ width: '72px', height: '72px', borderRadius: '50%', border: '5px solid #fff', background: ready ? '#ef4444' : '#64748b', cursor: ready ? 'pointer' : 'wait' }} />}
+      </div>
+    </div>
+  );
 }

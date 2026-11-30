@@ -1,5 +1,5 @@
 // 👥 Müşteriler modülü
-import { BirthDateInput, DateInput, FormInput, InfoBox, Modal, inputStyle, labelStyle, onDocImgError, selectStyle, TravelCheckBox } from '../components/ui';
+import { BirthDateInput, DateInput, FormInput, InfoBox, Modal, inputStyle, labelStyle, onDocImgError, selectStyle, TravelCheckBox, DocCamera } from '../components/ui';
 import { BulkDocInbox, visaAppBelongsTo, CUST_DOC_TYPES, customerLinkSlug, docTypeOf, publishCustomerLink, pdfUrlText, FingerprintBox } from '../components/shared';
 import { XLSX } from '../lib/heavy.js';
 import { canonPassportType, isoToCountry, passportTypes, FOREIGN_PASSPORT, nationalityCountry, isTurkishNationality, placeTr, schengenCountries, turkishProvinces, tourCountries } from '../lib/data.js';
@@ -62,6 +62,7 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
   const [aiResult, setAiResult] = useState(null);
   const [aiImages, setAiImages] = useState([]); // [{type, base64, preview, mediaType}]
   const [cropModal, setCropModal] = useState(null); // {type, src, rotation}
+  const [camShot, setCamShot] = useState(null); // 📸 belge kamerası: {title, onSave(dataUrl)} — çerçeveden kesilmiş görsel doğrudan kaydedilir
   const [cropPos, setCropPos] = useState({ x: 0, y: 0 });
   const [cropZoom, setCropZoom] = useState(1);
   const cropDragRef = useRef(null);
@@ -402,6 +403,15 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
   // === Firebase Storage yükleme (base64 -> Storage URL) ===
   // Devam eden görsel yüklemeleri — bitmeden kaydedilirse görsel kayboluyordu (yavaş mobil bağlantı)
   const [pendingUploads, setPendingUploads] = useState(0);
+  // Pasaport / Schengen / ABD vize görselini Storage'a yükleyip forma yazar (dosyadan kırpma ve kamera aynı yolu kullanır)
+  const savePassportImg = (passport) => async (img) => { try { const url = await uploadDocImage(img, formData.id, `pasaport_${passport.id}.jpg`); updatePassport(passport.id, 'image', url); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); updatePassport(passport.id, 'image', img); } };
+  const saveSchengenImg = (visa) => async (img) => { try { const url = await uploadDocImage(img, formData.id, `schengen_${visa.id}.jpg`); setSchengenVisas(prev => prev.map(v => v.id === visa.id ? {...v, image: url} : v)); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); setSchengenVisas(prev => prev.map(v => v.id === visa.id ? {...v, image: img} : v)); } };
+  const saveUsaImg = () => async (img) => { try { const url = await uploadDocImage(img, formData.id, `abd_vize.jpg`); setUsaVisa(prev => ({...prev, image: url})); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); setUsaVisa(prev => ({...prev, image: img})); } };
+  const camBtn = (title, onSave, small) => (
+    <button type="button" onClick={e => { e.preventDefault(); e.stopPropagation(); setCamShot({ title, onSave }); }} title="Kamerayla çek — görsel pasaport ölçüsündeki çerçeveden kesilir"
+      style={small ? { flex: 1, padding: '8px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: '8px', color: '#f59e0b', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }
+        : { marginTop: '8px', padding: '7px 14px', background: 'rgba(245,158,11,0.15)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '8px', color: '#f59e0b', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>📸 {small ? 'Çek' : 'Kamerayla çek'}</button>
+  );
   const uploadDocImage = async (imageData, customerId, fileName) => {
     if (!imageData || imageData.startsWith('http')) return imageData;   // zaten URL
     if (!imageData.startsWith('data:')) return imageData;               // beklenmedik format
@@ -929,9 +939,10 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                         }} style={{ flex: 1, padding: '8px', background: 'rgba(139,92,246,0.15)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', color: '#8b5cf6', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>
                           🤖 AI ile Oku
                         </button>
+                        {camBtn('Pasaport', savePassportImg(passport), true)}
                         <label style={{ flex: 1, textAlign: 'center', padding: '8px', background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', color: '#3b82f6', fontWeight: '600' }}>
                           🔄 Değiştir
-                          <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: async (img) => { try { const url = await uploadDocImage(img, formData.id, `pasaport_${passport.id}.jpg`); updatePassport(passport.id, 'image', url); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); updatePassport(passport.id, 'image', img); } } }); reader.readAsDataURL(file); } }} />
+                          <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: savePassportImg(passport) }); reader.readAsDataURL(file); } }} />
                         </label>
                         <button type="button" onClick={() => updatePassport(passport.id, 'image', '')}
                           style={{ flex: 1, padding: '8px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '8px', color: '#ef4444', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>× Kaldır</button>
@@ -941,7 +952,8 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                     <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%', aspectRatio: '125/90', background: 'rgba(59,130,246,0.06)', border: '2px dashed rgba(59,130,246,0.25)', borderRadius: '10px', cursor: 'pointer', gap: '6px' }}>
                       <span style={{ fontSize: '28px' }}>📷</span>
                       <span style={{ fontSize: '12px', color: '#3b82f6', fontWeight: '600' }}>Pasaport Görseli Ekle</span>
-                      <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: async (img) => { try { const url = await uploadDocImage(img, formData.id, `pasaport_${passport.id}.jpg`); updatePassport(passport.id, 'image', url); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); updatePassport(passport.id, 'image', img); } } }); reader.readAsDataURL(file); } }} />
+                      {camBtn('Pasaport', savePassportImg(passport))}
+                      <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: savePassportImg(passport) }); reader.readAsDataURL(file); } }} />
                     </label>
                   )}
                 </div>
@@ -1010,9 +1022,10 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                         }} style={{ flex: 1, padding: '8px', background: 'rgba(139,92,246,0.15)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', color: '#8b5cf6', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>
                           🤖 AI ile Oku
                         </button>
+                        {camBtn('Schengen vize', saveSchengenImg(visa), true)}
                         <label style={{ flex: 1, textAlign: 'center', padding: '8px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', color: '#10b981', fontWeight: '600' }}>
                           🔄 Değiştir
-                          <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: async (img) => { try { const url = await uploadDocImage(img, formData.id, `schengen_${visa.id}.jpg`); setSchengenVisas(prev => prev.map(v => v.id === visa.id ? {...v, image: url} : v)); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); setSchengenVisas(prev => prev.map(v => v.id === visa.id ? {...v, image: img} : v)); } } }); reader.readAsDataURL(file); } }} />
+                          <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: saveSchengenImg(visa) }); reader.readAsDataURL(file); } }} />
                         </label>
                         <button type="button" onClick={() => setSchengenVisas(schengenVisas.map(v => v.id === visa.id ? {...v, image: ''} : v))}
                           style={{ flex: 1, padding: '8px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '8px', color: '#ef4444', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>× Kaldır</button>
@@ -1022,7 +1035,8 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                     <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%', aspectRatio: '125/90', background: 'rgba(16,185,129,0.06)', border: '2px dashed rgba(16,185,129,0.25)', borderRadius: '10px', cursor: 'pointer', gap: '6px' }}>
                       <span style={{ fontSize: '28px' }}>📷</span>
                       <span style={{ fontSize: '12px', color: '#10b981', fontWeight: '600' }}>Vize Görseli Ekle</span>
-                      <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: async (img) => { try { const url = await uploadDocImage(img, formData.id, `schengen_${visa.id}.jpg`); setSchengenVisas(prev => prev.map(v => v.id === visa.id ? {...v, image: url} : v)); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); setSchengenVisas(prev => prev.map(v => v.id === visa.id ? {...v, image: img} : v)); } } }); reader.readAsDataURL(file); } }} />
+                      {camBtn('Schengen vize', saveSchengenImg(visa))}
+                      <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: saveSchengenImg(visa) }); reader.readAsDataURL(file); } }} />
                     </label>
                   )}
                 </div>
@@ -1058,9 +1072,10 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                       onClick={() => setImagePreview({ show: true, src: usaVisa.image, title: 'ABD Vizesi' })}
                       style={{ width: '100%', aspectRatio: '125/90', objectFit: 'cover', borderRadius: '10px', border: '2px solid rgba(139,92,246,0.3)', cursor: 'zoom-in', display: 'block' }} />
                     <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
+                      {camBtn('ABD vize', saveUsaImg(), true)}
                       <label style={{ flex: 1, textAlign: 'center', padding: '8px', background: 'rgba(139,92,246,0.12)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', color: '#8b5cf6', fontWeight: '600' }}>
                         🔄 Değiştir
-                        <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: async (img) => { try { const url = await uploadDocImage(img, formData.id, `abd_vize.jpg`); setUsaVisa(prev => ({...prev, image: url})); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); setUsaVisa(prev => ({...prev, image: img})); } } }); reader.readAsDataURL(file); } }} />
+                        <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: saveUsaImg() }); reader.readAsDataURL(file); } }} />
                       </label>
                       <button type="button" onClick={() => setUsaVisa({...usaVisa, image: ''})}
                         style={{ flex: 1, padding: '8px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '8px', color: '#ef4444', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>× Kaldır</button>
@@ -1070,7 +1085,8 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                   <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%', aspectRatio: '125/90', background: 'rgba(139,92,246,0.06)', border: '2px dashed rgba(139,92,246,0.25)', borderRadius: '10px', cursor: 'pointer', gap: '6px' }}>
                     <span style={{ fontSize: '28px' }}>📷</span>
                     <span style={{ fontSize: '12px', color: '#8b5cf6', fontWeight: '600' }}>Vize Görseli Ekle</span>
-                    <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: async (img) => { try { const url = await uploadDocImage(img, formData.id, `abd_vize.jpg`); setUsaVisa(prev => ({...prev, image: url})); } catch(err){ showToast?.('Görsel yüklenemedi: '+err.message,'error'); setUsaVisa(prev => ({...prev, image: img})); } } }); reader.readAsDataURL(file); } }} />
+                    {camBtn('ABD vize', saveUsaImg())}
+                    <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => setCropModal({ type: 'passport', src: reader.result, rotation: 0, onSave: saveUsaImg() }); reader.readAsDataURL(file); } }} />
                   </label>
                 )}
               </div>
@@ -2130,6 +2146,7 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
 
       {/* Excel Modal */}
       {/* Kırpma / Döndürme Modalı */}
+      {camShot && <DocCamera title={camShot.title} onClose={() => setCamShot(null)} onShot={(d) => { const f = camShot.onSave; setCamShot(null); f?.(d); }} />}
       {cropModal && (() => {
         const OUT_W = 500, OUT_H = 360;
         const FRAME_W = 500, FRAME_H = 360;
@@ -2339,11 +2356,10 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                         <span style={{ fontSize: '28px' }}>{icon}</span>
                         <span style={{ fontSize: '13px', color: color, fontWeight: '600' }}>{label} Yükle</span>
                         <div style={{ display: 'flex', gap: '8px' }}>
-                          <label style={{ padding: '8px 14px', background: `${color}30`, borderRadius: '8px', cursor: 'pointer', fontSize: '12px', color: color, fontWeight: '600' }}>
+                          <button type="button" onClick={() => setCamShot({ title: label, onSave: (d) => setAiImages(prev => [...prev.filter(i => i.type !== type), { type, base64: d.split(',')[1], preview: d, mediaType: 'image/jpeg' }]) })}
+                            style={{ padding: '8px 14px', background: `${color}30`, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', color: color, fontWeight: '600' }}>
                             📸 Kamera
-                            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }}
-                              onChange={e => { const f = e.target.files?.[0]; if (!f) return; const r = new FileReader(); r.onload = ev => { setCropModal({ type, src: ev.target.result, rotation: 0, label }); }; r.readAsDataURL(f); e.target.value = ''; }} />
-                          </label>
+                          </button>
                           <label style={{ padding: '8px 14px', background: 'rgba(255,255,255,0.08)', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', color: '#94a3b8', fontWeight: '500' }}>
                             📁 Dosya
                             <input type="file" accept="image/*" style={{ display: 'none' }}
