@@ -1604,6 +1604,24 @@ exports.telegramBot = functions
       }
       return res.status(200).send('OK');
     }
+    // 📅 VFS randevu onayı PDF'i (gruba dosya olarak atılır) — metni okunur, randevu başvuruya işlenir (bkz. vfs.js). Başka PDF'lere sessiz kalınır.
+    if (msg && msg.document && /pdf/i.test(String(msg.document.mime_type || '')) && (msg.document.file_size || 0) < 15 * 1024 * 1024) {
+      try {
+        const b64 = await dlPhoto(T, msg.document.file_id);
+        if (!b64) return res.status(200).send('OK');
+        const V = require('./vfs');
+        const vfs = V.parseVfs(await V.pdfText(Buffer.from(b64, 'base64')));
+        if (vfs) {
+          const text = await V.handleVfs({ db: cfg.db, vfs });
+          await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+        }
+      } catch (e) {
+        console.error('[BOT] PDF okunamadı:', e);
+        // Gruba atılan her PDF VFS belgesi değil (bilet, otel…) — yalnız adı randevu/VFS geçiyorsa hata yazılır
+        if (/randevu|vfs|appointment/.test(normTr(msg.document.file_name || ''))) await tg(T, 'sendMessage', { chat_id: msg.chat.id, text: '❌ PDF okunamadı: ' + String(e.message || e).slice(0, 120), reply_to_message_id: msg.message_id });
+      }
+      return res.status(200).send('OK');
+    }
     if (!msg || !msg.photo) return res.status(200).send('OK');
 
     const chatId = msg.chat.id;
