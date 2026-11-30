@@ -481,7 +481,7 @@ const pasaportListesi = async ({ db, notify = tg, chatId = '', force = false, no
   if (!force) await stRef.set({ gun: today, adet: list.length }, { merge: true });
   const toplam = list.length + bekleyen.length;
   if (!toplam) { if (force) await notify(settings.telegramBotToken, target, `🛂 Bugün (${dmy(today)}) pasaportu iDATA'ya gelen yok.`); return 0; }
-  const rows = list.map((v, i) => `${i + 1}. <b>${esc(titleCaseTr(v.customerName || ''))}</b> — ${esc(v.visaDuration || v.country || 'vize')}${v.takipNo ? ` · takip ${esc(v.takipNo)}` : ''}${v.customerPhone ? ` · ${esc(v.customerPhone)}` : ''}`);
+  const rows = list.map((v, i) => `${i + 1}. <b>${esc(titleCaseTr(v.customerName || ''))}</b> — ${esc(v.visaDuration || v.country || 'vize')}${v.takipNo ? ` · takip ${esc(v.takipNo)}` : ''}`);
   const bRows = bekleyen.sort((a, b) => a.no.localeCompare(b.no)).map((b, i) => `${list.length + i + 1}. ❓ takip <b>${esc(b.no)}</b> — kime ait olduğu bilinmiyor`);
   const not = bekleyen.length ? `\n\n❓ ${bekleyen.length} takip numarası CRM'de yok. Fişi gruba atın ya da başvuruya "Başvuru Takip No" girin — adıyla eşleşir (/cikanlar ile tekrar bakın).` : '';
   await notify(settings.telegramBotToken, target, `🛂 <b>Bugün pasaportu çıkanlar</b> (${dmy(today)}) — ${toplam} kişi\nPasaportlar iDATA'da; teslim fişinin aslıyla alınabilir ya da kargo talimatı verilebilir.\n\n${[...rows, ...bRows].join('\n')}${not}`);
