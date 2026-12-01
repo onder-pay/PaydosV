@@ -493,7 +493,7 @@ Pasaport:
 iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir", "BAŞVURU TAKİP NO", sag ustte iDATA logosu — PASAPORT DEGILDIR, uzerinde pasaport no yazsa bile type "idatafis"):
 {"type":"idatafis","takipNo":"","firstName":"","lastName":"","passportNo":"","basvuruTarihi":"YYYY-MM-DD","seyahatTarihi":"YYYY-MM-DD","birthDate":"YYYY-MM-DD"}
 - takipNo: "BAŞVURU TAKİP NO" yanindaki kod AYNEN (orn S4092386 — bastaki harf dahil)
-- lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
+- lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
 
 Schengen vize:

@@ -12,9 +12,19 @@ const full = (c) => `${c.firstName || ''} ${c.lastName || ''}`;
 const nameKey = (s) => normTr(s).split(/\s+/).filter(Boolean).sort().join(' ');
 const ymdOk = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ''));
 
+// Fişte tarih GG/AA/YYYY; yapay zekâ bazen gün-ay'ı karıştırıyor (01/12/2026 → 2026-01-12).
+// Başvuru tarihi fişin atıldığı günden çok eskiyse ve gün-ay yer değiştirince son 45 güne düşüyorsa düzeltilir.
+const fixSwap = (ymd, now = new Date()) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  if (!m || +m[3] > 12) return ymd;
+  const day = 86400000, t = (s) => new Date(s + 'T12:00:00Z').getTime(), n = now.getTime();
+  const sw = `${m[1]}-${m[3]}-${m[2]}`;
+  const recent = (x) => x <= n + day && x >= n - 45 * day;
+  return !recent(t(ymd)) && recent(t(sw)) ? sw : ymd;
+};
 const normalizeFis = (json) => {
   const takip = String(json.takipNo || '').toUpperCase().replace(/\s+/g, '');
-  return { ...json, takipNo: takip, passportNo: String(json.passportNo || '').toUpperCase().replace(/\s+/g, '') };
+  return { ...json, takipNo: takip, passportNo: String(json.passportNo || '').toUpperCase().replace(/\s+/g, ''), basvuruTarihi: fixSwap(json.basvuruTarihi) };
 };
 
 const handleIdataFis = async ({ db, json, b64, toStorage }) => {
@@ -29,11 +39,22 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
   if (!cs.length && j.firstName && j.lastName) cs = custs.filter(c => nameKey(full(c)) === nameKey(`${j.firstName} ${j.lastName}`));
   const ids = new Set(cs.flatMap(c => [String(c._docId), c.id != null ? String(c.id) : '']).filter(Boolean));
 
+  let benzer = [];
   // 2) Açık başvuru (müşteri bağlantısı; müşteri yoksa başvurudaki ad)
   const visas = (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
   const sameTakip = visas.filter(v => v.takipNo && String(v.takipNo).replace(/\D/g, '') === j.takipNo.replace(/\D/g, ''));
   let cand = sameTakip.length === 1 ? sameTakip
     : visas.filter(v => !closed(v) && (ids.size ? ids.has(String(v.customerId)) : nameKey(v.customerName) === nameKey(`${j.firstName} ${j.lastName}`)));
+  // Ad birebir tutmadıysa (fişte "SEMA SENGUL TOKATLI", CRM'de "Sema Tokatlı" ya da başvuru müşteriye bağlı değil):
+  // iDATA mailindeki gibi yakın ad — ikinci ad / ek soyad / tek harf farkı; yalnız açık başvurular (gelenmail.matchVisas)
+  let yakin = false;
+  if (!cand.length && j.firstName && j.lastName) {
+    const { matchVisas, similarVisas } = require('./gelenmail');
+    const row = { name: `${j.firstName} ${j.lastName}`, pnr: '', purpose: '' };
+    const hits = matchVisas(row, visas);
+    if (hits.length) { cand = hits; yakin = !!hits.yakin; }
+    else benzer = similarVisas(row, visas);
+  }
   if (cand.length > 1 && ymdOk(j.basvuruTarihi)) {
     const t = new Date(j.basvuruTarihi).getTime();
     const dist = (v) => { const d = String(v.appointmentDate || v.applicationDate || '').slice(0, 10); return ymdOk(d) ? Math.abs(new Date(d).getTime() - t) : Infinity; };
@@ -43,7 +64,8 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
   }
   if (cand.length !== 1) {
     const why = !cs.length && !cand.length ? 'CRM\'de bu kişi bulunamadı' : cand.length ? `${cand.length} açık başvuru var, hangisi olduğu belli değil` : 'açık vize başvurusu bulunamadı';
-    return `${head}\n\n⚠️ ${why} — kaydedilmedi. Takip numarasını başvurunun "Başvuru Takip No" alanına elle girin.`;
+    const list = (cand.length ? cand : benzer).slice(0, 4).map(x => `• ${titleCaseTr(x.customerName || '')} (${x.visaDuration || x.country || 'vize'}${x.status ? `, ${x.status}` : ''})`).join('\n');
+    return `${head}\n\n⚠️ ${why} — kaydedilmedi. Takip numarasını başvurunun "Başvuru Takip No" alanına elle girin.${list ? `\n${cand.length ? 'Adaylar' : 'Benzer adlı açık başvurular'}:\n${list}` : ''}`;
   }
   const v = cand[0];
 
@@ -60,7 +82,7 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
     if (b && b.tip === 'geldi') { patch.idataPasaport = 'geldi'; patch.idataGeldiAt = b.at || patch.idataFisAt; geldiNote = `\n🛂 *Pasaportu teslim alabilirsiniz* — iDATA'ya ${dmy(String(b.at || '').slice(0, 10))} tarihinde gelmiş`; await bRef.delete(); }
   } catch (e) { console.warn('[idatafis] bekleyen:', e.message); }
   await v._ref.set(patch, { merge: true });
-  return `${head}\n\n✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 Fiş görüntüsü saklandı${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
+  return `${head}\n\n${yakin ? `🔎 Ad birebir değil: fişte "${kim}", CRM'de "${titleCaseTr(v.customerName || '')}" — doğru kişi mi kontrol edin\n` : ''}✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 Fiş görüntüsü saklandı${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
 };
 
 module.exports = { handleIdataFis, normalizeFis };
