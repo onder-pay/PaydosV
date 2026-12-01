@@ -51,8 +51,20 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
   if (!cand.length && j.firstName && j.lastName) {
     const { matchVisas, similarVisas } = require('./gelenmail');
     const row = { name: `${j.firstName} ${j.lastName}`, pnr: '', purpose: '' };
-    const hits = matchVisas(row, visas);
-    if (hits.length) { cand = hits; yakin = !!hits.yakin; }
+    // Yakın adda yanlış kişiye yazmamak için iki şart (ör. fişte "Sema Sengul Tokatli", CRM'de ayrıca "Sema Şengül" var):
+    //  1) soyad tutmalı: fişteki soyadı = CRM adının son kelimesi
+    //  2) CRM'deki müşterinin pasaport no'su varsa fiştekiyle aynı olmalı
+    const soyad = normTr(j.lastName).split(/\s+/).filter(Boolean).pop() || '';
+    const byId = new Map(custs.flatMap(c => [[String(c._docId), c], ...(c.id != null ? [[String(c.id), c]] : [])]));
+    const ok = (v) => {
+      if (!soyad || normTr(v.customerName).split(/\s+/).filter(Boolean).pop() !== soyad) return false;
+      const c = byId.get(String(v.customerId));
+      const nos = c ? parseArr(c.passports).map(p => String(p.passportNo || '').toUpperCase()).filter(Boolean) : [];
+      return !j.passportNo || !nos.length || nos.includes(j.passportNo);
+    };
+    const all = matchVisas(row, visas);
+    const hits = all.filter(ok);
+    if (hits.length) { cand = hits; yakin = !!all.yakin; }
     else benzer = similarVisas(row, visas);
   }
   if (cand.length > 1 && ymdOk(j.basvuruTarihi)) {
