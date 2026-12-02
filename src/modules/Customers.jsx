@@ -1315,6 +1315,8 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                     )}
                   </div>
 
+                  <FamilyBox c={c} customers={customers} setCustomers={setCustomers} showToast={showToast} isMobile={isMobile} onOpen={(d) => { setDetailTab('info'); setSelectedCustomer(d); }} />
+
                   {c.notes && (
                     <div style={{ background: 'rgba(167,139,250,0.06)', border: '1px solid rgba(167,139,250,0.2)', borderRadius: '14px', padding: '12px 16px' }}>
                       <div style={{ fontSize: '11px', color: '#a78bfa', fontWeight: '600', marginBottom: '4px' }}>📝 NOTLAR</div>
@@ -3323,6 +3325,107 @@ function ResidencePermits({ c, showToast, onImage }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ===== 👨‍👩‍👧 Aile — müşteri kartında aile üyeleri (başka müşteri kayıtlarına bağlantı) =====
+// Kayıt: customers.family = [{ id, rel }] — iki tarafa da yazılır (Eş ↔ Eş, Çocuk ↔ Anne/Baba, Kardeş ↔ Kardeş).
+const FAMILY_RELS = ['Eş', 'Çocuk', 'Anne/Baba', 'Kardeş', 'Diğer'];
+const FAMILY_INV = { 'Eş': 'Eş', 'Çocuk': 'Anne/Baba', 'Anne/Baba': 'Çocuk', 'Kardeş': 'Kardeş', 'Diğer': 'Diğer' };
+const custKey = (x) => String(x?.id ?? x?._docId ?? '');
+const familyOf = (x) => (Array.isArray(x?.family) ? x.family : []).filter(f => f && f.id);
+const findCust = (customers, id) => customers.find(x => String(x.id) === String(id) || String(x._docId) === String(id));
+const custAge = (x) => { const d = safeParseDate(x.birthDate); if (!d) return null; const n = new Date(); let a = n.getFullYear() - d.getFullYear(); if (n < new Date(n.getFullYear(), d.getMonth(), d.getDate())) a--; return a >= 0 && a < 130 ? a : null; };
+
+function FamilyBox({ c, customers, setCustomers, showToast, isMobile, onOpen }) {
+  const [adding, setAdding] = useState(false);
+  const [q, setQ] = useState('');
+  const [rel, setRel] = useState('Eş');
+  const [busy, setBusy] = useState(false);
+  const me = findCust(customers, custKey(c)) || c; // kart açıkken yapılan değişiklik görünsün
+  const myKey = custKey(me);
+  const fam = familyOf(me).map(f => ({ ...f, cust: findCust(customers, f.id) })).filter(f => f.cust);
+  const linked = new Set([myKey, ...fam.map(f => custKey(f.cust))]);
+
+  // Öneri: aynı soyad + (aynı telefon / e-posta / firma) — kayıtlı olmayanlar
+  const sameSurname = (x) => normalizeTr(x.lastName).split(/\s+/).filter(Boolean).pop() === normalizeTr(me.lastName).split(/\s+/).filter(Boolean).pop();
+  const digits = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+  const suggest = !me.lastName ? [] : customers.filter(x => !linked.has(custKey(x)) && sameSurname(x) && (
+    (digits(x.phone) && digits(x.phone) === digits(me.phone)) || (x.email && normEmail(x.email) === normEmail(me.email)) || (x.companyName && normalizeTr(x.companyName) === normalizeTr(me.companyName))
+  )).slice(0, 4);
+  const words = normalizeTr(q).split(/\s+/).filter(Boolean);
+  const results = words.length ? customers.filter(x => !linked.has(custKey(x)) && words.every(w => normalizeTr(`${x.firstName || ''} ${x.lastName || ''} ${x.tcKimlik || ''}`).includes(w))).slice(0, 8) : [];
+
+  const save = async (pairs) => { // pairs: [[müşteri, yeniFamily]]
+    setBusy(true);
+    const map = new Map(pairs.map(([x, f]) => [custKey(x), f]));
+    setCustomers(prev => prev.map(x => map.has(custKey(x)) ? { ...x, family: map.get(custKey(x)) } : x));
+    try {
+      const b = writeBatch(db);
+      for (const [x, f] of pairs) b.set(doc(db, 'customers', x._docId || String(x.id)), { family: f, updatedAt: new Date().toISOString() }, { merge: true });
+      await b.commit();
+      return true;
+    } catch (e) { showToast?.('Kaydedilemedi: ' + e.message, 'error'); return false; } finally { setBusy(false); }
+  };
+  const add = async (other, r) => {
+    const ok = await save([
+      [me, [...familyOf(me).filter(f => String(f.id) !== custKey(other)), { id: custKey(other), rel: r }]],
+      [other, [...familyOf(other).filter(f => String(f.id) !== myKey), { id: myKey, rel: FAMILY_INV[r] || 'Diğer' }]],
+    ]);
+    if (ok) { showToast?.(`👨‍👩‍👧 ${fullNameTr(other)} aileye eklendi (${r})`, 'success'); setQ(''); setAdding(false); }
+  };
+  const remove = async (other) => {
+    if (!window.confirm(`${fullNameTr(other)} aile listesinden çıkarılsın mı? (müşteri kaydı silinmez)`)) return;
+    await save([
+      [me, familyOf(me).filter(f => String(f.id) !== custKey(other))],
+      [other, familyOf(other).filter(f => String(f.id) !== myKey)],
+    ]);
+  };
+
+  const btn = { padding: '5px 10px', borderRadius: '8px', fontSize: '12px', fontWeight: '600', cursor: 'pointer', fontFamily: 'inherit', border: '1px solid' };
+  const row = { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px' };
+  return (
+    <div style={{ background: 'rgba(236,72,153,0.05)', border: '1px solid rgba(236,72,153,0.22)', borderRadius: '14px', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span style={{ fontSize: '11px', color: '#f472b6', fontWeight: '700', letterSpacing: '0.3px' }}>👨‍👩‍👧 AİLE{fam.length ? ` · ${fam.length}` : ''}</span>
+        <button type="button" disabled={busy} onClick={() => setAdding(v => !v)} style={{ ...btn, marginLeft: 'auto', background: 'rgba(236,72,153,0.12)', borderColor: 'rgba(236,72,153,0.35)', color: '#f9a8d4' }}>{adding ? 'Kapat' : '➕ Aile üyesi ekle'}</button>
+      </div>
+      {fam.map(f => {
+        const x = f.cust, age = custAge(x);
+        return (
+          <div key={custKey(x)} style={row}>
+            <span style={{ fontSize: '11px', color: '#f9a8d4', fontWeight: '700', minWidth: '68px' }}>{f.rel || 'Diğer'}</span>
+            <button type="button" onClick={() => onOpen(x)} title="Profilini aç" style={{ flex: 1, minWidth: '140px', textAlign: 'left', background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: '13.5px', fontWeight: '600', color: '#60a5fa', textDecoration: 'underline', textDecorationColor: 'rgba(96,165,250,0.35)', textUnderlineOffset: '3px' }}>{fullNameTr(x)}<span style={{ color: '#94a3b8', fontWeight: '400', fontSize: '12px', textDecoration: 'none', display: 'inline-block', marginLeft: '4px' }}>{age != null ? ` · ${age} yaş` : ''}{x.phone ? ` · ${showPhone(x.phone)}` : ''}</span></button>
+            <button type="button" disabled={busy} onClick={() => remove(x)} title="Aileden çıkar" style={{ ...btn, background: 'none', borderColor: 'rgba(255,255,255,0.12)', color: '#94a3b8' }}>✕</button>
+          </div>
+        );
+      })}
+      {!fam.length && !adding && <div style={{ fontSize: '12px', color: '#64748b' }}>Kayıtlı aile üyesi yok.</div>}
+      {!adding && suggest.length > 0 && (
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px', color: '#94a3b8' }}>
+          <span>Aile olabilir:</span>
+          {suggest.map(x => <button key={custKey(x)} type="button" disabled={busy} onClick={() => { setAdding(true); setQ(fullNameTr(x)); }} style={{ ...btn, background: 'none', borderColor: 'rgba(236,72,153,0.3)', color: '#f9a8d4', fontWeight: '500' }}>+ {fullNameTr(x)}</button>)}
+        </div>
+      )}
+      {adding && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
+            <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Ad, soyad veya TC ile müşteri ara" style={{ ...inputStyle, flex: 1, minWidth: '180px' }} />
+            <select value={rel} onChange={e => setRel(e.target.value)} style={{ ...selectStyle, width: isMobile ? '100%' : '140px' }}>
+              {FAMILY_RELS.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </div>
+          <div style={{ fontSize: '11px', color: '#64748b' }}>{fullNameTr(me)} için yakınlık: seçilen kişi onun <b style={{ color: '#f9a8d4' }}>{rel}</b>'i olur.</div>
+          {results.map(x => (
+            <div key={custKey(x)} style={row}>
+              <span style={{ flex: 1, minWidth: '140px', fontSize: '13px', color: '#e8f1f8' }}>{fullNameTr(x)}<span style={{ color: '#94a3b8', fontSize: '12px' }}>{x.birthDate ? ` · ${formatDate(x.birthDate)}` : ''}{x.city ? ` · ${placeTr(x.city)}` : ''}</span></span>
+              <button type="button" disabled={busy} onClick={() => add(x, rel)} style={{ ...btn, background: 'rgba(236,72,153,0.15)', borderColor: 'rgba(236,72,153,0.4)', color: '#f9a8d4' }}>Ekle ({rel})</button>
+            </div>
+          ))}
+          {words.length > 0 && !results.length && <div style={{ fontSize: '12px', color: '#64748b' }}>Eşleşen müşteri yok — önce müşteriyi kaydedin.</div>}
+        </div>
+      )}
     </div>
   );
 }
