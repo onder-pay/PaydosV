@@ -1,5 +1,5 @@
 // 📊 Ana sayfa (Dashboard) modülü
-import { StatCard } from '../components/ui';
+import { StatCard, DocCamera } from '../components/ui';
 import { formatDate, formatWhatsAppPhone, getDaysLeft, safeParseDate, safeParseJSON, safeParseObj, waUrl } from '../lib/format.js';
 import { db } from '../lib/firebase.js';
 import { doc, setDoc } from 'firebase/firestore';
@@ -13,6 +13,7 @@ import { BulkDocInbox, userShortcuts } from '../components/shared';
 export function DashboardModule({ customers, setCustomers, appSettings, showToast, isMobile, onNavigate, onGo, currentUser }) {
   const [inboxFiles, setInboxFiles] = useState(null); // 📤 sürükle-bırak ile gelen dosyalar → Belge Yükle penceresi
   const [dragOn, setDragOn] = useState(false);
+  const [camOn, setCamOn] = useState(false); // 📸 pasaport/vize fotoğrafı: çerçeveden kesilir, Belge Yükle penceresine gider
   const [showBirthdays, setShowBirthdays] = useState(false);
   const [modal, setModal] = useState(null); // {title, color, list, renderItem}
   // Bugün eklenen müşteriler
@@ -224,17 +225,26 @@ export function DashboardModule({ customers, setCustomers, appSettings, showToas
         onDragOver={e => { e.preventDefault(); if (!dragOn) setDragOn(true); }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragOn(false); }}
         onDrop={e => { e.preventDefault(); setDragOn(false); const f = Array.from(e.dataTransfer.files || []); if (f.length) setInboxFiles(f); }}
-        style={{ display: 'flex', alignItems: 'center', gap: '22px', padding: isMobile ? '28px 18px' : '44px 36px', minHeight: isMobile ? '150px' : '190px', marginBottom: '24px', borderRadius: '16px', cursor: 'pointer',
+        style={{ display: 'flex', flexWrap: isMobile ? 'wrap' : 'nowrap', alignItems: 'center', gap: isMobile ? '14px' : '22px', padding: isMobile ? '22px 18px' : '44px 36px', minHeight: isMobile ? '150px' : '190px', marginBottom: '24px', borderRadius: '16px', cursor: 'pointer',
           border: `2px dashed ${dragOn ? '#60a5fa' : 'rgba(59,130,246,0.4)'}`, background: dragOn ? 'rgba(59,130,246,0.16)' : 'rgba(59,130,246,0.06)', transition: 'background .15s, border-color .15s' }}>
         <div style={{ fontSize: isMobile ? '48px' : '64px' }}>{dragOn ? '📥' : '📤'}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: isMobile ? '18px' : '22px', fontWeight: 700, color: '#60a5fa' }}>{dragOn ? 'Bırakın, belgeler okunsun' : 'Belge yükle — sürükleyip bırakın'}</div>
           <div style={{ fontSize: isMobile ? '13px' : '14px', color: '#94a3b8', marginTop: '6px', lineHeight: 1.5 }}>Uçak bileti, biniş kartı, otel, vize… PDF'teki isimden müşteri bulunur ve müşteri linkine eklenir. Toplu bilet PDF'i kişilere ayrılır.</div>
         </div>
-        {!isMobile && <span style={{ padding: '13px 24px', borderRadius: '12px', background: 'linear-gradient(135deg, #3b82f6, #2563eb)', color: '#fff', fontWeight: 700, fontSize: '15px', whiteSpace: 'nowrap' }}>Dosya seç</span>}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0, width: isMobile ? '100%' : 'auto' }}>
+          <button type="button" onClick={e => { e.preventDefault(); e.stopPropagation(); setCamOn(true); }} title="Pasaport / vize fotoğrafı çek — pasaport ölçüsündeki çerçeveden kesilir"
+            style={{ padding: isMobile ? '11px 14px' : '13px 24px', borderRadius: '12px', border: 'none', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#fff', fontWeight: 700, fontSize: isMobile ? '14px' : '15px', whiteSpace: 'nowrap', cursor: 'pointer' }}>📸 Fotoğraf çek</button>
+          {!isMobile && <span style={{ padding: '13px 24px', borderRadius: '12px', background: 'linear-gradient(135deg, #3b82f6, #2563eb)', color: '#fff', fontWeight: 700, fontSize: '15px', whiteSpace: 'nowrap', textAlign: 'center' }}>Dosya seç</span>}
+        </div>
         <input type="file" multiple accept="application/pdf,image/*" style={{ display: 'none' }} onChange={e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) setInboxFiles(f); }} />
       </label>
 
+      {camOn && <DocCamera title="Pasaport / vize" onClose={() => setCamOn(false)} onShot={async (d) => {
+        setCamOn(false);
+        const blob = await (await fetch(d)).blob();
+        setInboxFiles([new File([blob], `belge_${Date.now()}.jpg`, { type: 'image/jpeg' })]);
+      }} />}
       {/* Generic Liste Modal */}
       {modal && (
         <div onClick={() => setModal(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>

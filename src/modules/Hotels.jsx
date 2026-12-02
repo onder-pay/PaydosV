@@ -3188,13 +3188,16 @@ ${raw.slice(0, 6000)}`;
             {reservations.length > 0 && (
               <button onClick={() => {
                 const rows = [];
-                rows.push(['Müşteri', 'Telefon', 'Giriş', 'Çıkış', 'Gece', 'Oda Tipi', 'Konsept', 'Alış', 'Satış', 'Kâr', 'Para', 'Ödenen', 'Kalan', 'Etiket', 'Notlar', 'Uçuş / transfer (ek)', 'Ek satış (Satış\'a dahil)']);
+                // Odadaki kişiler ayrı sütunlarda (en az 2: Twin/Double; Triple varsa 3. sütun da açılır)
+                const namesOf = (r) => [r.customerName, ...(r.guestNames || [])].filter(n => n && String(n).trim()).map(n => titleCaseTr(String(n).trim()));
+                const nCols = Math.max(2, ...reservations.map(r => namesOf(r).length));
+                rows.push([...Array.from({ length: nCols }, (_, i) => `Müşteri ${i + 1}`), 'Telefon', 'Giriş', 'Çıkış', 'Gece', 'Oda Tipi', 'Konsept', 'Alış', 'Satış', 'Kâr', 'Para', 'Ödenen', 'Kalan', 'Etiket', 'Notlar', 'Uçuş / transfer (ek)', 'Ek satış (Satış\'a dahil)']);
                 reservations.forEach(r => {
                   const nights = calcNights(r.checkIn, r.checkOut);
                   const buy = parseFloat(r.buyPrice) || 0;
                   const paid = (parseFloat(r.payment1) || 0) + (parseFloat(r.payment2) || 0) + (parseFloat(r.payment3) || 0);
                   rows.push([
-                    [r.customerName, ...(r.guestNames || [])].filter(n => n && String(n).trim()).map(n => titleCaseTr(String(n).trim())).join(' / '),
+                    ...Array.from({ length: nCols }, (_, i) => namesOf(r)[i] || ''),
                     r.customerPhone || '',
                     r.checkIn ? formatDate(r.checkIn) : '',
                     r.checkOut ? formatDate(r.checkOut) : '',
@@ -3214,7 +3217,7 @@ ${raw.slice(0, 6000)}`;
                   ]);
                 });
                 const ws = XLSX.utils.aoa_to_sheet(rows);
-                ws['!cols'] = [{wch:22},{wch:14},{wch:12},{wch:12},{wch:6},{wch:14},{wch:8},{wch:10},{wch:10},{wch:10},{wch:6},{wch:10},{wch:10},{wch:14},{wch:30}];
+                ws['!cols'] = [...Array.from({ length: nCols }, () => ({wch:22})),{wch:14},{wch:12},{wch:12},{wch:6},{wch:14},{wch:8},{wch:10},{wch:10},{wch:10},{wch:6},{wch:10},{wch:10},{wch:14},{wch:30}];
                 const wb = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(wb, ws, 'Rezervasyonlar');
                 XLSX.writeFile(wb, `${h.name.replace(/\s/g,'_')}_Rezervasyonlar.xlsx`);

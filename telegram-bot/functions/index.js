@@ -493,7 +493,7 @@ Pasaport:
 iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir", "BAŞVURU TAKİP NO", sag ustte iDATA logosu — PASAPORT DEGILDIR, uzerinde pasaport no yazsa bile type "idatafis"):
 {"type":"idatafis","takipNo":"","firstName":"","lastName":"","passportNo":"","basvuruTarihi":"YYYY-MM-DD","seyahatTarihi":"YYYY-MM-DD","birthDate":"YYYY-MM-DD"}
 - takipNo: "BAŞVURU TAKİP NO" yanindaki kod AYNEN (orn S4092386 — bastaki harf dahil)
-- lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
+- lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
 
 Schengen vize:
@@ -1273,6 +1273,7 @@ const HELP_TEXT = [
   '/atama — atama bekleyen başvurular',
   '/ozet — haftalık sistem özetini (hatalar, işlemler, vize akışı) şimdi e-postayla gönder',
   '/mailtest — vize gelen kutusu testi: son 5 mail okunur, ne yapılacağı yazılır (hiçbir şey kaydedilmez)',
+  '/cikanlar — bugün pasaportu iDATA\'ya gelenlerin listesi (her gün 17:00\'de vize grubuna kendiliğinden de gelir)',
   '/idatayeniden 40 — son 40 maildeki iDATA maillerini YENİDEN işler (kaçan/okunamayan randevu maillerini sonradan işlemek için; en çok 60)',
 ].join('\n');
 
@@ -1567,7 +1568,7 @@ exports.telegramBot = functions
       return res.status(200).send('OK');
     }
     // ===== Grup komutları: /grup (vize duyuru grubunu kaydet), /bugun (bugün başvuru yapılacaklar), /atama (atama bekleyenler) =====
-    const cmd = msg && typeof msg.text === 'string' ? (msg.text.trim().match(/^\/(grup|atama|bugun|bugün|mailtest|idatayeniden|ozet)(?:@\w+)?(?=\s|$)/i) || [])[1] : ''; // komut adları ASCII; 'bugün' ayrıca yazılı
+    const cmd = msg && typeof msg.text === 'string' ? (msg.text.trim().match(/^\/(grup|atama|bugun|bugün|mailtest|idatayeniden|cikanlar|ozet)(?:@\w+)?(?=\s|$)/i) || [])[1] : ''; // komut adları ASCII; 'bugün' ayrıca yazılı
     if (cmd) {
       const chat = msg.chat || {};
       const isGroup = chat.type === 'group' || chat.type === 'supergroup';
@@ -1586,6 +1587,7 @@ exports.telegramBot = functions
         const A = require('./atama');
         if (cmd.toLowerCase() === 'ozet') { const r = await require('./ozet').sendOzet({ db: cfg.db, force: true }); await tg(T, 'sendMessage', { chat_id: chat.id, text: r.ok ? `📊 Haftalık özet maili gönderildi: ${r.to}\n${r.hata} hata · ${r.islem} işlem (son 7 gün)` : `❌ Özet gönderilemedi: ${r.error}` }); }
         else if (cmd.toLowerCase() === 'mailtest') await require('./gelenmail').processInbox({ db: cfg.db, test: true, chatId: chat.id }); // ASCII komut adı
+        else if (cmd.toLowerCase() === 'cikanlar') await require('./gelenmail').pasaportListesi({ db: cfg.db, chatId: chat.id, force: true });
         else if (cmd.toLowerCase() === 'idatayeniden') {
           const n = Math.min(60, Math.max(1, parseInt((msg.text.match(/\d+/) || ['40'])[0], 10) || 40));
           await tg(T, 'sendMessage', { chat_id: chat.id, text: `🔁 Son ${n} mail okunuyor, iDATA mailleri yeniden işlenecek…` });
@@ -1599,6 +1601,24 @@ exports.telegramBot = functions
       } catch (e) {
         console.error('[BOT] /atama hatası:', e);
         await tg(T, 'sendMessage', { chat_id: chat.id, text: '❌ Liste hazırlanamadı: ' + e.message });
+      }
+      return res.status(200).send('OK');
+    }
+    // 📅 VFS randevu onayı PDF'i (gruba dosya olarak atılır) — metni okunur, randevu başvuruya işlenir (bkz. vfs.js). Başka PDF'lere sessiz kalınır.
+    if (msg && msg.document && /pdf/i.test(String(msg.document.mime_type || '')) && (msg.document.file_size || 0) < 15 * 1024 * 1024) {
+      try {
+        const b64 = await dlPhoto(T, msg.document.file_id);
+        if (!b64) return res.status(200).send('OK');
+        const V = require('./vfs');
+        const vfs = V.parseVfs(await V.pdfText(Buffer.from(b64, 'base64')));
+        if (vfs) {
+          const text = await V.handleVfs({ db: cfg.db, vfs });
+          await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+        }
+      } catch (e) {
+        console.error('[BOT] PDF okunamadı:', e);
+        // Gruba atılan her PDF VFS belgesi değil (bilet, otel…) — yalnız adı randevu/VFS geçiyorsa hata yazılır
+        if (/randevu|vfs|appointment/.test(normTr(msg.document.file_name || ''))) await tg(T, 'sendMessage', { chat_id: msg.chat.id, text: '❌ PDF okunamadı: ' + String(e.message || e).slice(0, 120), reply_to_message_id: msg.message_id });
       }
       return res.status(200).send('OK');
     }
