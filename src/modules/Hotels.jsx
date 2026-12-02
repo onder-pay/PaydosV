@@ -3374,7 +3374,33 @@ ${raw.slice(0, 6000)}`;
             <div style={{ background: 'rgba(59,130,246,0.05)', border: '1px solid rgba(59,130,246,0.18)', borderRadius: '10px', padding: '14px', marginBottom: '20px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <div style={{ fontSize: '13px', color: '#60a5fa', fontWeight: '600' }}>🛏️ Oda Durumu (gece gece)</div>
-                <div style={{ display: 'flex', gap: '12px', fontSize: '11px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '12px', fontSize: '11px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button onClick={() => {
+                    // Her oda tipi için 3 sütun: Dolu · Kontenjan · Boş (eksi = kontenjandan fazla); en altta toplam
+                    const head1 = ['Gece'], head2 = [''];
+                    kinds.forEach(k => { head1.push(k, '', ''); head2.push('Dolu', 'Kontenjan', 'Boş'); });
+                    const rows = [head1, head2];
+                    const tot = kinds.map(() => [0, 0]);
+                    dates.forEach(d => {
+                      const r = [formatDate(d)];
+                      kinds.forEach((k, i) => {
+                        const a = allotOf(h, d, k), u = used(d, k);
+                        tot[i][0] += u; tot[i][1] += a;
+                        r.push(...(a === 0 && u === 0 ? ['', '', ''] : [u, a, a - u]));
+                      });
+                      rows.push(r);
+                    });
+                    rows.push(['Toplam', ...tot.flatMap(([u, a]) => [u, a, a - u])]);
+                    rows.push([]);
+                    rows.push(['Boş eksi (–) ise o gece kontenjandan fazla oda satılmış.']);
+                    const ws = XLSX.utils.aoa_to_sheet(rows);
+                    ws['!merges'] = kinds.map((_, i) => ({ s: { r: 0, c: 1 + i * 3 }, e: { r: 0, c: 3 + i * 3 } }));
+                    ws['!cols'] = [{ wch: 12 }, ...kinds.flatMap(() => [{ wch: 7 }, { wch: 10 }, { wch: 7 }])];
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, 'Oda Durumu');
+                    XLSX.writeFile(wb, `${String(h.name || 'Otel').replace(/\s/g, '_')}_Oda_Durumu.xlsx`);
+                    showToast?.('✅ Oda durumu indirildi', 'success');
+                  }} style={{ padding: '4px 10px', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', borderRadius: '6px', color: '#10b981', cursor: 'pointer', fontSize: '11px', fontWeight: '600' }}>📊 Excel</button>
                   {hasAllot ? (<>
                     <span style={{ color: '#94a3b8' }}>Kontenjan: <b style={{ color: '#e8f1f8' }}>{tAllot}</b> oda-gece</span>
                     <span style={{ color: tFree ? '#f59e0b' : '#10b981' }}>Boş: <b>{tFree}</b></span>
