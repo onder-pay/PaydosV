@@ -894,8 +894,24 @@ ${flightRaw}`;
       };
       const fo = norm(p.flightOut, offer.flightOut);
       const fr = norm(p.flightRet, offer.flightRet);
+      // Gün adını yapay zekâ yazmasın — tarihten hesaplanır ("29 Temmuz 2027 Çarşamba" → Perşembe)
+      const duzeltilen = [];
+      const gunAdi = (f, lab) => {
+        const m = normalizeTr(f.date).match(/(\d{1,2})\s*([a-z]+)\s*(\d{4})?/);
+        const ay = m ? TR_AYLAR.findIndex(x => normalizeTr(x).startsWith(m[2].slice(0, 3))) : -1;
+        if (!m || ay < 0) return;
+        const yil = m[3] ? +m[3] : (offer.startDate ? +offer.startDate.slice(0, 4) : new Date().getFullYear());
+        const d = new Date(yil, ay, +m[1]);
+        if (d.getMonth() !== ay) return; // 31 Şubat gibi geçersiz tarih — dokunma, uyarı çıksın
+        const kelimeler = normalizeTr(f.date).split(/[^a-z]+/);
+        const yazilan = TR_GUNLER.find(g => kelimeler.includes(normalizeTr(g)));
+        const gercek = TR_GUNLER[d.getDay()];
+        if (yazilan && yazilan !== gercek) duzeltilen.push(`${lab} gün adı düzeltildi: ${yazilan} → ${gercek}`);
+        f.date = `${d.getDate()} ${TR_AYLAR[ay]} ${yil} ${gercek}`;
+      };
+      gunAdi(fo, 'Gidiş'); gunAdi(fr, 'Dönüş');
       setOffer(prev => ({ ...prev, flightOut: fo, flightRet: fr }));
-      const w = checkFlights(fo, fr, offer);
+      const w = [...checkFlights(fo, fr, offer), ...duzeltilen];
       setFlightWarn(w);
       showToast?.(w.length ? `Uçuşlar dolduruldu — ${w.length} uyarı var` : 'Uçuşlar dolduruldu, tutarlı görünüyor', w.length ? 'warning' : 'success');
     } catch (e) {
