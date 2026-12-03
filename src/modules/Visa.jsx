@@ -2387,6 +2387,13 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
               )}
               {(() => { const n = visaTimingNote(selectedVisa, visaStats, countryOfVisa); return n ? <p style={{ ...timingStyle(n.tone), margin: 0, fontSize: '12px', fontWeight: 600 }}>{n.text}</p> : null; })()}
               {selectedVisa.takipNo && !selectedVisa.appointmentDate && <p style={{ margin: 0, fontSize: '12px', color: '#94a3b8' }}>🧾 Başvuru Takip No: <b style={{ color: '#e8f1f8' }}>{selectedVisa.takipNo}</b></p>}
+              {(selectedVisa.retBelgeUrl || (Array.isArray(selectedVisa.redReasons) && selectedVisa.redReasons.length > 0)) && (
+                <div style={{ background: 'rgba(239,68,68,0.08)', padding: '10px', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.3)' }}>
+                  <p style={{ margin: 0, fontSize: '10px', color: '#f87171' }}>❌ Ret kararı{selectedVisa.redDate ? ` · ${formatDate(selectedVisa.redDate)}` : ''}</p>
+                  {(selectedVisa.redReasons || []).map((r, i) => <p key={i} style={{ margin: '3px 0 0', fontSize: '13px', color: '#fecaca' }}>• {r}</p>)}
+                  {selectedVisa.retBelgeUrl && <a href={selectedVisa.retBelgeUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: '4px', fontSize: '12px', color: '#60a5fa' }}>📎 Ret mektubunu aç</a>}
+                </div>
+              )}
               {selectedVisa.idataFisUrl && <a href={selectedVisa.idataFisUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px', color: '#60a5fa' }}>📎 iDATA teslim fişini aç</a>}
               {idataPasaportText(selectedVisa) && <p style={{ margin: 0, fontSize: '12px', fontWeight: 700, color: selectedVisa.idataPasaport === 'teslim' ? '#34d399' : '#fbbf24' }}>{idataPasaportText(selectedVisa)}</p>}
               {(selectedVisa.travelStart || selectedVisa.travelEnd) && (
