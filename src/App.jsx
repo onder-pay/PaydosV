@@ -466,45 +466,41 @@ function AppInner() {
       { name: 'users', setter: setUsers, label: 'kullanıcı', icon: '👤' }
     ];
 
-    // Performans: ilk yükleme tek seferlik getDocs (hızlı), SONRA her koleksiyon için
-    // sadece DEĞİŞENLERİ dinle (onSnapshot docChanges) — tüm veriyi tekrar çekmez ama gerçek zamanlı olur.
-    (async () => {
-      await Promise.all(smallCollections.map(async (col) => {
-        try {
-          const snapshot = await getDocs(collection(db, col.name));
+    // Performans: her koleksiyon TEK dinleyiciyle yüklenir — dinleyicinin ilk cevabı tüm kayıtlardır (ilk yükleme),
+    // sonrakiler yalnız değişenler. Eskiden önce getDocs sonra onSnapshot açılıyordu: açılışta her koleksiyon
+    // (4000+ müşteri dahil) İKİ KEZ indiriliyordu — açılış yavaş, Firestore okuma maliyeti iki kat.
+    const liteCache = (name, items) => {
+      // localStorage'a hafif (resimsiz) kaydet — quota aşımını önler
+      try {
+        const lite = items.map(it => {
+          const o = { ...it };
+          if (o.formData && typeof o.formData === 'object') {
+            const fd = { ...o.formData };
+            ['passport','visa','usaVisa'].forEach(k => { if (fd[k] && fd[k].image) fd[k] = { ...fd[k], image: (fd[k].image||'').startsWith('http') ? fd[k].image : '' }; });
+            o.formData = fd;
+          }
+          ['passportImage','visaImage','image'].forEach(k => { if (o[k] && !String(o[k]).startsWith('http')) o[k] = ''; });
+          return o;
+        });
+        localStorage.setItem(`paydos_${name}`, JSON.stringify(lite));
+      } catch(e) {}
+    };
+    const firstLoads = smallCollections.map((col) => new Promise((resolve) => {
+      let initialized = false;
+      const unsub = onSnapshot(collection(db, col.name), (snapshot) => {
+        if (!initialized) {
+          // İlk cevap: tüm koleksiyon (eski getDocs'un yaptığı iş)
+          initialized = true;
           const items = snapshot.empty ? [] : snapshot.docs.map(d => ({ ...d.data(), _docId: d.id }));
           // Sunucudan gelen veriyi geri yazma (debouncedSave bu işareti görüp atlar)
           applyingRemote.current[col.name] = true;
           loadFailed.current[col.name] = false;
           knownDocs.current[col.name] = snapshotDocs(items);
           col.setter(items);
-          // localStorage'a hafif (resimsiz) kaydet — quota aşımını önler
-          try {
-            const lite = items.map(it => {
-              const o = { ...it };
-              if (o.formData && typeof o.formData === 'object') {
-                const fd = { ...o.formData };
-                ['passport','visa','usaVisa'].forEach(k => { if (fd[k] && fd[k].image) fd[k] = { ...fd[k], image: (fd[k].image||'').startsWith('http') ? fd[k].image : '' }; });
-                o.formData = fd;
-              }
-              ['passportImage','visaImage','image'].forEach(k => { if (o[k] && !String(o[k]).startsWith('http')) o[k] = ''; });
-              return o;
-            });
-            localStorage.setItem(`paydos_${col.name}`, JSON.stringify(lite));
-          } catch(e) {}
-        } catch (e) { loadFailed.current[col.name] = true; console.warn(`${col.name} yükleme hatası:`, e.message); }
-      }));
-      // Kayıt ancak sunucu verisi yüklendikten sonra açılır — aksi halde localStorage'daki eski
-      // önbellek Firestore'a yazılıp aradaki yeni kayıtları silebilirdi.
-      initialLoadDone.current = true;
-      setDataReady(true); // tek seferlik temizlik efektleri yükleme bitince çalışsın
-    })();
-
-    // Her küçük koleksiyon için gerçek zamanlı dinleyici (ilk snapshot atlanır, sonra sadece değişenler)
-    smallCollections.forEach((col) => {
-      let initialized = false;
-      const unsub = onSnapshot(collection(db, col.name), (snapshot) => {
-        if (!initialized) { initialized = true; return; } // ilk yükleme getDocs ile yapıldı
+          liteCache(col.name, items);
+          resolve();
+          return;
+        }
         const changes = snapshot.docChanges();
         if (changes.length === 0) return;
         // Sadece BAŞKA cihazdan gelen YENİ eklemeleri bildir (kendi yazdığın hariç)
@@ -539,19 +535,26 @@ function AppInner() {
           });
           return updated;
         });
-      }, (e) => console.warn(`${col.name} realtime hatası:`, e.message));
+      }, (e) => { if (!initialized) { loadFailed.current[col.name] = true; resolve(); } console.warn(`${col.name} realtime hatası:`, e.message); });
       unsubs.push(unsub);
+    }));
+    // Kayıt ancak sunucu verisi yüklendikten sonra açılır — aksi halde localStorage'daki eski
+    // önbellek Firestore'a yazılıp aradaki yeni kayıtları silebilirdi.
+    Promise.all(firstLoads).then(() => {
+      initialLoadDone.current = true;
+      setDataReady(true); // tek seferlik temizlik efektleri yükleme bitince çalışsın
     });
 
-    // Customers: ilk yükleme getDocs, sonra değişen kayıtları onSnapshot ile yakala
-    const loadCustomers = async () => {
-      try {
-        const snapshot = await getDocs(collection(db, 'customers'));
-        if (!snapshot.empty) {
-          let items = snapshot.docs.map(d => ({ ...d.data(), _docId: d.id }));
-          items = items.filter(c => c.firstName || c.lastName);
-          // Pasaport tipi düzeltme kaldırıldı - artık kayıt sırasında yapılıyor
-          setCustomers(items);
+    // Customers: aynı şekilde tek dinleyici — ilk cevap tüm müşteriler, sonra yalnız değişenler
+    let customersInitialized = false;
+    const custUnsub = onSnapshot(collection(db, 'customers'), (snapshot) => {
+      if (!customersInitialized) {
+        customersInitialized = true;
+        if (snapshot.empty) return;
+        const items = snapshot.docs.map(d => ({ ...d.data(), _docId: d.id })).filter(c => c.firstName || c.lastName);
+        setCustomers(items);
+        // Hafif önbellek yazımı ekranı dondurmasın — tarayıcı boşta kalınca
+        const writeLite = () => {
           try {
             const lite = items.map(c => {
               const obj = { ...c };
@@ -562,17 +565,8 @@ function AppInner() {
             });
             localStorage.setItem('paydos_customers', JSON.stringify(lite));
           } catch(e) {}
-        }
-      } catch(e) { console.warn('customers yüklenemedi:', e.message); }
-    };
-    loadCustomers();
-
-    // Customers gerçek zamanlı: ilk yüklemeden sonra sadece modified/removed dinle
-    let customersInitialized = false;
-    const custUnsub = onSnapshot(collection(db, 'customers'), (snapshot) => {
-      // İlk snapshot (added eventleri) loadCustomers ile zaten yüklendi — atla
-      if (!customersInitialized) {
-        customersInitialized = true;
+        };
+        if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(writeLite, { timeout: 5000 }); else setTimeout(writeLite, 1500);
         return;
       }
       // Batch güncelleme — tek seferlik setCustomers

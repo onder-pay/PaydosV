@@ -11,7 +11,7 @@ import { htmlToPdfDownload } from '../lib/pdf.js';
 import { logActivity, vizeEvrakLinkCall, VIZE_EVRAK_TIPLER } from '../lib/api.js';
 import { buildInfoMail, buildRandevuMail, sendVisaMail, visaMailSubject, visaMailTo } from '../lib/visamail.js';
 import { normalizeTr, titleCaseTr, trHas, fullNameTr } from '../lib/turkish.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fingerprintStatus } from '../lib/travel.js';
 
 
@@ -453,7 +453,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
     return cat.countries.find(c => n.includes(normalizeTr(c))) || '';
   };
   // 🔁 Aynı kişinin birden çok başvurusu karışmasın: başvurular sırayla numaralanır (1., 2. …), sonuçlananlar (Onay/Red/İptal) soluk gösterilir
-  const visaSeq = (() => {
+  const visaSeq = useMemo(() => { // her tuş vuruşunda yeniden hesaplanmasın
     const by = new Map();
     visaApplications.forEach(v => { const k = v.customerId != null && v.customerId !== '' ? `id:${v.customerId}` : `ad:${normalizeTr(v.customerName)}`; if (!by.has(k)) by.set(k, []); by.get(k).push(v); });
     const out = new Map();
@@ -463,7 +463,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
       sorted.forEach((v, i) => out.set(v.id, { n: i + 1, total: sorted.length, others: sorted.filter(x => x !== v) }));
     });
     return out;
-  })();
+  }, [visaApplications]);
   const visaClosed = (v) => /(^|\s)(onay|red|iptal)/.test(normalizeTr(v?.status));
   // Ülke boşsa vize türü adından bulunur ("Almanya Ticari" → Almanya); bot da aynısını yapar (countryFromTypeName)
   const countryOfVisa = (v) => v?.country || bulkCountryFor(visaCategories.find(c => c.id === (v?.categoryId || v?.category)) || selectedCategory, v?.visaDuration || v?.visaType);
