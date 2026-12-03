@@ -11,7 +11,7 @@ import { htmlToPdfDownload } from '../lib/pdf.js';
 import { logActivity, vizeEvrakLinkCall, VIZE_EVRAK_TIPLER } from '../lib/api.js';
 import { buildInfoMail, buildRandevuMail, sendVisaMail, visaMailSubject, visaMailTo } from '../lib/visamail.js';
 import { normalizeTr, titleCaseTr, trHas, fullNameTr } from '../lib/turkish.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fingerprintStatus } from '../lib/travel.js';
 
 
@@ -453,7 +453,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
     return cat.countries.find(c => n.includes(normalizeTr(c))) || '';
   };
   // 🔁 Aynı kişinin birden çok başvurusu karışmasın: başvurular sırayla numaralanır (1., 2. …), sonuçlananlar (Onay/Red/İptal) soluk gösterilir
-  const visaSeq = (() => {
+  const visaSeq = useMemo(() => { // her tuş vuruşunda yeniden hesaplanmasın
     const by = new Map();
     visaApplications.forEach(v => { const k = v.customerId != null && v.customerId !== '' ? `id:${v.customerId}` : `ad:${normalizeTr(v.customerName)}`; if (!by.has(k)) by.set(k, []); by.get(k).push(v); });
     const out = new Map();
@@ -463,7 +463,22 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
       sorted.forEach((v, i) => out.set(v.id, { n: i + 1, total: sorted.length, others: sorted.filter(x => x !== v) }));
     });
     return out;
-  })();
+  }, [visaApplications]);
+  // Vize ücreti Ödendi/Ödenmedi: kayıtlı başvuruda anında kaydedilir ("Değişiklikleri Kaydet" gerekmez).
+  // Yalnız bu iki alan yazılır — formdaki diğer kaydedilmemiş değişiklikler formda kalır.
+  const setPaymentNow = async (ps) => {
+    const patch = { paymentStatus: ps, paymentStatusManual: true };
+    setFormData(f => ({ ...f, ...patch }));
+    if (!editingVisa) return; // yeni başvuru: kaydedilince yazılır
+    if (editingVisa.paymentStatus === ps && editingVisa.paymentStatusManual) return;
+    const now = new Date().toISOString();
+    try {
+      await setDoc(doc(db, 'visa_applications', editingVisa._docId || String(editingVisa.id)), { ...patch, updatedAt: now }, { merge: true });
+      setVisaApplications(prev => prev.map(v => v.id === editingVisa.id ? { ...v, ...patch, updatedAt: now } : v));
+      setEditingVisa(v => v ? { ...v, ...patch } : v);
+      showToast?.(`💾 Vize ücreti: ${ps}`, 'success');
+    } catch (e) { showToast?.('Kaydedilemedi: ' + e.message, 'error'); }
+  };
   const visaClosed = (v) => /(^|\s)(onay|red|iptal)/.test(normalizeTr(v?.status));
   // Ülke boşsa vize türü adından bulunur ("Almanya Ticari" → Almanya); bot da aynısını yapar (countryFromTypeName)
   const countryOfVisa = (v) => v?.country || bulkCountryFor(visaCategories.find(c => c.id === (v?.categoryId || v?.category)) || selectedCategory, v?.visaDuration || v?.visaType);
@@ -1447,7 +1462,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                 <label style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginBottom: '8px' }}>Vize Ücreti</label>
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                   {paymentStatuses.map(ps => (
-                    <button key={ps} type="button" onClick={() => setFormData({...formData, paymentStatus: ps, paymentStatusManual: true})} style={{ flex: 1, padding: '10px', background: formData.paymentStatus === ps ? (ps === 'Ödendi' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)') : 'rgba(255,255,255,0.05)', border: formData.paymentStatus === ps ? `2px solid ${ps === 'Ödendi' ? '#10b981' : '#ef4444'}` : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: formData.paymentStatus === ps ? (ps === 'Ödendi' ? '#10b981' : '#ef4444') : '#94a3b8', cursor: 'pointer', fontSize: '12px', fontWeight: formData.paymentStatus === ps ? '600' : '400' }}>
+                    <button key={ps} type="button" onClick={() => setPaymentNow(ps)} style={{ flex: 1, padding: '10px', background: formData.paymentStatus === ps ? (ps === 'Ödendi' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)') : 'rgba(255,255,255,0.05)', border: formData.paymentStatus === ps ? `2px solid ${ps === 'Ödendi' ? '#10b981' : '#ef4444'}` : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: formData.paymentStatus === ps ? (ps === 'Ödendi' ? '#10b981' : '#ef4444') : '#94a3b8', cursor: 'pointer', fontSize: '12px', fontWeight: formData.paymentStatus === ps ? '600' : '400' }}>
                       {ps === 'Ödendi' ? '✓' : '✗'} {ps}
                     </button>
                   ))}

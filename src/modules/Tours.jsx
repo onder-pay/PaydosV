@@ -106,6 +106,13 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
   const [showReservationForm, setShowReservationForm] = useState(false);
   const [showNewCustomerForm, setShowNewCustomerForm] = useState(false);
   const [custSearch, setCustSearch] = useState('');
+  // Rezervasyon formunda toplu ekleme: çoklu seçim / isim listesi yapıştırma
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkSel, setBulkSel] = useState([]);
+  const [bulkQ, setBulkQ] = useState('');
+  const [bulkPaste, setBulkPaste] = useState('');
+  const [bulkMiss, setBulkMiss] = useState([]);
+  const [bulkRt, setBulkRt] = useState('');
   const [showCustList, setShowCustList] = useState(false);
   const [selectedTour, setSelectedTour] = useState(null);
   // Müşteri kartından geri dönüldüğünde en son açık olan turu tekrar aç
@@ -268,6 +275,12 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       else showToast?.('Tur bulunamadı', 'error');
     }
     onQuickActionDone?.(); }, [quickAction]);
+  // Form kapanınca tur sayfası kaldığı yerden devam etsin (form açıkken arka sayfa çizilmiyor → kaydırma sıfırlanır)
+  const resScrollY = useRef(0);
+  useEffect(() => {
+    if (showReservationForm) return; // konum açılırken kaydedildi (openRes…)
+    if (resScrollY.current) { const y = resScrollY.current; resScrollY.current = 0; requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y))); }
+  }, [showReservationForm]);
   // Müşteriler'den "Tura ekle": form açıldıktan sonra müşteriyi seçili getir (taze state ile)
   useEffect(() => { if (showReservationForm && pendingResCust) { handleCustomerSelect({ target: { value: pendingResCust } }); setPendingResCust(null); } }, [showReservationForm, pendingResCust]);
 
@@ -1002,13 +1015,13 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
 
   // Müşteriler'den çoklu seçim → "Tura ekle": seçilenler varsayılan oda tipi/fiyatla tek seferde eklenir.
   // Pasaport ve vize durumu tek tek eklemedeki gibi müşteri kartından okunur; turda zaten olan atlanır.
-  const addBulkReservations = async (tour, custs) => {
+  const addBulkReservations = async (tour, custs, rtSel) => {
     const inTour = new Set((tour.reservations || []).filter(r => !r.cancelled).map(r => String(r.customerId)));
     const todo = custs.filter(c => c && !inTour.has(String(c.id)));
     const skipped = custs.length - todo.length;
-    if (!todo.length) { setSelectedTour(tour); showToast?.('Seçilenlerin hepsi bu turda zaten kayıtlı', 'info'); return; }
+    if (!todo.length) { setSelectedTour(tour); showToast?.('Seçilenlerin hepsi bu turda zaten kayıtlı', 'info'); return true; }
     const rts = resRoomTypes();
-    const defRt = rts.find(rt => /double|cift/.test(normalizeTr(rt))) || rts[0] || 'Double';
+    const defRt = rtSel || rts.find(rt => /double|cift/.test(normalizeTr(rt))) || rts[0] || 'Double';
     const defPrice = tourPriceFor(tour, defRt) || Object.values(tour.prices || {}).find(x => x?.amount > 0);
     const isSchengen = schengenCountries.includes(tour?.country);
     const now = Date.now();
@@ -1036,9 +1049,10 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
     try {
       const sd = { ...updatedTour }; delete sd._docId;
       await setDoc(doc(db, 'tours', tour._docId || String(tour.id)), sd, { merge: true });
-    } catch (e) { showToast?.('❌ Kaydedilemedi: ' + e.message, 'error'); return; }
+    } catch (e) { showToast?.('❌ Kaydedilemedi: ' + e.message, 'error'); return false; }
     logActivity('create', 'Tur', `${added.length} kişi toplu eklendi — ${tour.name || ''}`, currentUser);
     showToast?.(`✅ ${added.length} kişi "${tour.name}" turuna eklendi${skipped ? ` (${skipped} kişi zaten vardı)` : ''} — oda tipi ${defRt}; oda ve fiyatları kontrol edin`, 'success');
+    return true;
   };
   const openReservationForm = (tour) => {
     setSelectedTour(tour);
@@ -1066,6 +1080,8 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       payment3: 0,
       notes: ''
     });
+    setBulkMode(false); setBulkSel([]); setBulkQ(''); setBulkPaste(''); setBulkMiss([]); setBulkRt(defRt);
+    resScrollY.current = window.scrollY;
     setShowReservationForm(true);
   };
 
@@ -1197,6 +1213,7 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       }
     }
     setReservationData({ ...res, roomType: roomTypeLabel(res.roomType), passport, hasVisa, visaEndDate });
+    resScrollY.current = window.scrollY;
     setShowReservationForm(true);
   };
 
@@ -1605,7 +1622,8 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       )}
 
       {/* TUR DETAY — tam sayfa, selectedTour varken */}
-      {selectedTour && (() => {
+      {/* Rezervasyon formu tam ekranken arkadaki büyük tur sayfası çizilmez — formda her tuşta tüm rezervasyon tablosu yeniden çiziliyordu (yavaşlık) */}
+      {selectedTour && !showReservationForm && (() => {
         const tour = tours.find(t => t.id === selectedTour.id) || selectedTour;
         const activeRes = tour.reservations?.filter(r => !r.cancelled) || [];
         const cancelledRes = tour.reservations?.filter(r => r.cancelled) || [];
@@ -2575,6 +2593,100 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
               {editingReservation ? '✏️ Rezervasyon Düzenle' : '➕ Rezervasyon Ekle'} — {selectedTour.name}
             </h3>
 
+            {!editingReservation && (
+              <div style={{ display: 'flex', gap: '6px', marginBottom: '14px' }}>
+                {[[false, '👤 Tek kişi'], [true, '👥 Toplu ekle']].map(([v, l]) => (
+                  <button key={l} type="button" onClick={() => setBulkMode(v)} style={{ padding: '8px 14px', borderRadius: '8px', fontSize: '13px', fontWeight: '600', cursor: 'pointer', border: '1px solid', borderColor: bulkMode === v ? '#a78bfa' : 'rgba(255,255,255,0.12)', background: bulkMode === v ? 'rgba(167,139,250,0.18)' : 'transparent', color: bulkMode === v ? '#c4b5fd' : '#94a3b8' }}>{l}</button>
+                ))}
+              </div>
+            )}
+            {!editingReservation && bulkMode && (() => {
+              const t = selectedTour;
+              const inTour = new Set((t.reservations || []).filter(r => !r.cancelled).map(r => String(r.customerId)));
+              const selIds = new Set(bulkSel.map(c => String(c.id)));
+              const words = normalizeTr(bulkQ).split(/\s+/).filter(Boolean);
+              const digits = bulkQ.replace(/\D/g, '');
+              const results = words.length ? customers.filter(c => {
+                const hay = normalizeTr(`${c.firstName || ''} ${c.lastName || ''} ${c.tcKimlik || ''}`);
+                return words.every(w => hay.includes(w)) || (digits.length >= 4 && String(c.phone || '').replace(/\D/g, '').includes(digits));
+              }).slice(0, 12) : [];
+              const toggle = (c) => setBulkSel(p => p.some(x => String(x.id) === String(c.id)) ? p.filter(x => String(x.id) !== String(c.id)) : [...p, c]);
+              // Yapıştırılan liste: her satır bir kişi (ad soyad, kelime sırası önemsiz, Türkçe harf duyarsız)
+              const key = (s) => normalizeTr(s).split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');
+              const fromPaste = () => {
+                const lines = bulkPaste.split(/\n|;/).map(x => x.replace(/^\s*\d+[.)\-\s]+/, '').trim()).filter(Boolean);
+                const add = [], miss = [];
+                lines.forEach(line => {
+                  const k = key(line);
+                  const hits = customers.filter(c => key(`${c.firstName || ''} ${c.lastName || ''}`) === k);
+                  if (hits.length === 1) add.push(hits[0]); else miss.push(hits.length > 1 ? `${line} (${hits.length} kayıt — aşağıdan seçin)` : line);
+                });
+                setBulkSel(p => [...p, ...add.filter(c => !p.some(x => String(x.id) === String(c.id)))]);
+                setBulkMiss(miss); setBulkPaste('');
+                showToast?.(`${add.length} kişi bulundu${miss.length ? `, ${miss.length} satır eşleşmedi` : ''}`, miss.length ? 'warning' : 'success');
+              };
+              const fresh = bulkSel.filter(c => !inTour.has(String(c.id)));
+              const price = tourPriceFor(t, bulkRt);
+              const row = { display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '13px', cursor: 'pointer' };
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div>
+                    <label style={labelStyle}>Müşteri ara ve işaretle</label>
+                    <input value={bulkQ} onChange={e => setBulkQ(e.target.value)} placeholder="Ad, soyad, TC veya telefon…" style={{ ...selectStyle, width: '100%' }} autoFocus />
+                    {results.length > 0 && (
+                      <div style={{ marginTop: '6px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', maxHeight: '260px', overflowY: 'auto' }}>
+                        {results.map(c => {
+                          const on = selIds.has(String(c.id)), var_ = inTour.has(String(c.id));
+                          return (
+                            <label key={c.id} style={{ ...row, opacity: var_ ? 0.5 : 1, cursor: var_ ? 'default' : 'pointer' }}>
+                              <input type="checkbox" disabled={var_} checked={on || var_} onChange={() => toggle(c)} />
+                              <span style={{ flex: 1, color: '#e8f1f8' }}>{fullNameTr(c)}<span style={{ color: '#64748b', fontSize: '11px' }}>{c.phone ? ` · ${c.phone}` : ''}{c.birthDate ? ` · ${formatDate(c.birthDate)}` : ''}</span></span>
+                              {var_ && <span style={{ fontSize: '11px', color: '#f59e0b' }}>turda var</span>}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {words.length > 0 && !results.length && <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>Müşteri bulunamadı — yeni müşteriyi "Tek kişi" sekmesinden ekleyin.</div>}
+                  </div>
+                  <details>
+                    <summary style={{ cursor: 'pointer', fontSize: '12px', color: '#94a3b8' }}>📋 İsim listesi yapıştır (her satıra bir kişi)</summary>
+                    <textarea value={bulkPaste} onChange={e => setBulkPaste(e.target.value)} rows={5} placeholder={'Ahmet Yılmaz\nAYŞE YILMAZ\n3. Mehmet Demir'} style={{ ...inputStyle, marginTop: '6px', resize: 'vertical', fontFamily: 'inherit' }} />
+                    <button type="button" disabled={!bulkPaste.trim()} onClick={fromPaste} style={{ marginTop: '6px', padding: '7px 14px', borderRadius: '8px', border: '1px solid rgba(167,139,250,0.4)', background: 'rgba(167,139,250,0.15)', color: '#c4b5fd', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>Listeden bul ve işaretle</button>
+                  </details>
+                  {bulkMiss.length > 0 && (
+                    <div style={{ padding: '8px 12px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '8px', fontSize: '12px', color: '#fbbf24' }}>
+                      ⚠️ Eşleşmeyen: {bulkMiss.join(' · ')} <button type="button" onClick={() => setBulkMiss([])} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
+                    </div>
+                  )}
+                  <div>
+                    <label style={labelStyle}>Seçilenler ({bulkSel.length})</label>
+                    {bulkSel.length ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {bulkSel.map(c => (
+                          <span key={c.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 10px', borderRadius: '999px', background: inTour.has(String(c.id)) ? 'rgba(245,158,11,0.12)' : 'rgba(34,197,94,0.12)', border: `1px solid ${inTour.has(String(c.id)) ? 'rgba(245,158,11,0.35)' : 'rgba(34,197,94,0.35)'}`, fontSize: '12px', color: '#e8f1f8' }}>
+                            {fullNameTr(c)}{inTour.has(String(c.id)) ? ' (turda var)' : ''}
+                            <button type="button" onClick={() => toggle(c)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 0, fontSize: '14px' }}>×</button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : <div style={{ fontSize: '12px', color: '#64748b' }}>Henüz kimse seçilmedi.</div>}
+                  </div>
+                  <div>
+                    <label style={labelStyle}>Oda tipi (hepsi için)</label>
+                    <select value={bulkRt} onChange={e => setBulkRt(e.target.value)} style={{ ...selectStyle, width: '100%' }}>
+                      {resRoomTypes().map(rt => <option key={rt} value={rt}>{rt}{tourPriceFor(t, rt) ? ` · ${tourPriceFor(t, rt).amount} ${tourPriceFor(t, rt).currency || ''}` : ''}</option>)}
+                    </select>
+                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>Fiyat {price ? `${price.amount} ${price.currency || ''}` : 'turda tanımlı değil'} · pasaport ve vize müşteri kartından alınır · oda arkadaşı ve ödemeleri sonra düzenleyin.</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '12px' }}>
+                    <button type="button" onClick={() => { setShowReservationForm(false); setEditingReservation(null); }} style={{ flex: 1, padding: '12px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '10px', color: '#94a3b8', cursor: 'pointer', fontSize: '14px' }}>İptal</button>
+                    <button type="button" disabled={!fresh.length} onClick={async () => { if (await addBulkReservations(t, fresh, bulkRt)) { setShowReservationForm(false); setBulkSel([]); } }} style={{ flex: 1, padding: '12px', background: fresh.length ? 'linear-gradient(135deg, #22c55e, #16a34a)' : 'rgba(100,116,139,0.3)', border: 'none', borderRadius: '10px', color: '#fff', cursor: fresh.length ? 'pointer' : 'default', fontSize: '14px', fontWeight: '700' }}>💾 {fresh.length} kişiyi ekle</button>
+                  </div>
+                </div>
+              );
+            })()}
+            {(editingReservation || !bulkMode) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div style={{ position: 'relative' }}>
                 <label style={labelStyle}>Müşteri Seç *</label>
@@ -2937,6 +3049,7 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
                 </button>
               </div>
             </div>
+            )}
           </div>
         </div>
       )}
