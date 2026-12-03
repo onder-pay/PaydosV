@@ -275,6 +275,12 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       else showToast?.('Tur bulunamadı', 'error');
     }
     onQuickActionDone?.(); }, [quickAction]);
+  // Form kapanınca tur sayfası kaldığı yerden devam etsin (form açıkken arka sayfa çizilmiyor → kaydırma sıfırlanır)
+  const resScrollY = useRef(0);
+  useEffect(() => {
+    if (showReservationForm) return; // konum açılırken kaydedildi (openRes…)
+    if (resScrollY.current) { const y = resScrollY.current; resScrollY.current = 0; requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y))); }
+  }, [showReservationForm]);
   // Müşteriler'den "Tura ekle": form açıldıktan sonra müşteriyi seçili getir (taze state ile)
   useEffect(() => { if (showReservationForm && pendingResCust) { handleCustomerSelect({ target: { value: pendingResCust } }); setPendingResCust(null); } }, [showReservationForm, pendingResCust]);
 
@@ -1075,6 +1081,7 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       notes: ''
     });
     setBulkMode(false); setBulkSel([]); setBulkQ(''); setBulkPaste(''); setBulkMiss([]); setBulkRt(defRt);
+    resScrollY.current = window.scrollY;
     setShowReservationForm(true);
   };
 
@@ -1206,6 +1213,7 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       }
     }
     setReservationData({ ...res, roomType: roomTypeLabel(res.roomType), passport, hasVisa, visaEndDate });
+    resScrollY.current = window.scrollY;
     setShowReservationForm(true);
   };
 
@@ -1614,7 +1622,8 @@ export function ToursModule({ tours, setTours, customers, setCustomers, visaAppl
       )}
 
       {/* TUR DETAY — tam sayfa, selectedTour varken */}
-      {selectedTour && (() => {
+      {/* Rezervasyon formu tam ekranken arkadaki büyük tur sayfası çizilmez — formda her tuşta tüm rezervasyon tablosu yeniden çiziliyordu (yavaşlık) */}
+      {selectedTour && !showReservationForm && (() => {
         const tour = tours.find(t => t.id === selectedTour.id) || selectedTour;
         const activeRes = tour.reservations?.filter(r => !r.cancelled) || [];
         const cancelledRes = tour.reservations?.filter(r => r.cancelled) || [];
