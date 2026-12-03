@@ -35,6 +35,8 @@ const roomTypes = async (db) => {
   try { const s = (await db.collection('app_settings').doc('main').get()).data() || {}; if (Array.isArray(s.roomTypes) && s.roomTypes.length) return s.roomTypes.slice(0, 8); } catch { /* varsayılan */ }
   return ['Single', 'Double', 'Twin', 'Triple'];
 };
+// Yeşil (hususi) pasaport: tipinde "yeşil" geçer ya da no S ile başlar (CRM isGreenPassport; yabancı pasaport hariç)
+const isGreen = (p) => !!p && !/yabanci|foreign/.test(normTr(p.passportType || '')) && (!p.nationality || /^(tr|tur|turk|turkiye|turkey)/.test(normTr(p.nationality))) && (/yesil/.test(normTr(p.passportType || '')) || /^s\d/.test(normTr(p.passportNo || '')));
 const custName = (c) => (c.name || `${c.firstName || ''} ${c.lastName || ''}`).replace(/\s+/g, ' ').trim();
 const inTour = (tour, c, docId) => (tour.reservations || []).some(r => !r.cancelled && (String(r.customerId) === String(c.id ?? docId) || String(r.customerId) === String(docId)));
 
@@ -84,8 +86,20 @@ const handleCallback = async ({ db, token, chatId, msgId, parts }) => {
     const price = tourPriceFor(tour, rt) || Object.values(tour.prices || {}).find(x => x?.amount > 0);
     const passports = parseArr(c.passports);
     const pp = passports.find(x => x.passportNo && daysLeft(x.expiryDate) > 0) || passports[0];
-    let hasVisa = false, visaEndDate = '';
-    if (SCHENGEN.includes(tour.country)) { const v = parseArr(c.schengenVisas).find(x => x.endDate && daysLeft(x.endDate) > 0); if (v) { hasVisa = true; visaEndDate = v.endDate; } }
+    let hasVisa = false, visaEndDate = '', greenNote = '';
+    // Yeşil (hususi) pasaport Schengen'de vizesiz — CRM src/lib/travel.js greenPassportStatus ile aynı kural:
+    // en geç biten yeşil pasaport tur bitişi + 6 ay geçerli olmalı
+    const greens = passports.filter(isGreen);
+    if (greens.length && SCHENGEN.includes(tour.country)) {
+      const exp = greens.map(x => String(x.expiryDate || '')).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort().pop() || '';
+      const end = String(tour.endDate || tour.startDate || today()).slice(0, 10);
+      const need = new Date(end + 'T00:00:00'); need.setMonth(need.getMonth() + 6);
+      const needYmd = need.toISOString().slice(0, 10);
+      if (exp && exp >= needYmd) { hasVisa = true; visaEndDate = 'GREEN_PASSPORT'; }
+      else greenNote = !exp ? 'yeşil pasaportun bitiş tarihi yok' : exp < end ? `yeşil pasaport tur bitmeden doluyor (${dmy(exp)})` : `yeşil pasaport tur bitişinden sonra 6 ay geçerli değil (${dmy(exp)})`;
+    }
+    if (hasVisa) { /* yeşil pasaport muaf */ }
+    else if (SCHENGEN.includes(tour.country)) { const v = parseArr(c.schengenVisas).find(x => x.endDate && daysLeft(x.endDate) > 0); if (v) { hasVisa = true; visaEndDate = v.endDate; } }
     else if (tour.country === 'Amerika Birleşik Devletleri' || tour.country === 'ABD') { const u = parseObj(c.usaVisa); if (u.endDate && daysLeft(u.endDate) > 0) { hasVisa = true; visaEndDate = u.endDate; } }
     const ref = db.collection('tours').doc(String(tourId));
     let added = false, count = 0;
@@ -106,8 +120,12 @@ const handleCallback = async ({ db, token, chatId, msgId, parts }) => {
       added = true; count = list.filter(x => !x.cancelled).length + 1;
     });
     if (!added) { await edit(token, chatId, msgId, `ℹ️ *${name}* zaten "${tour.name}" turunda kayıtlı.`); return; }
-    const visaLine = SCHENGEN.includes(tour.country) || /amerika|abd/.test(normTr(tour.country || '')) ? `\n${hasVisa ? `🛂 Vize var (bitiş ${dmy(visaEndDate)})` : '⚠️ Geçerli vizesi görünmüyor'}` : '';
-    await edit(token, chatId, msgId, `✅ *${name}* "${tour.name}" turuna eklendi\n🛏 ${rt}${price ? ` · ${price.amount} ${price.currency || ''}` : ' · fiyat yok'}\n📘 ${pp?.passportNo || 'pasaport yok'}${visaLine}\n👥 Turda ${count} kişi — oda arkadaşı ve ödemeleri CRM'den girin.`,
+    const visaLine = SCHENGEN.includes(tour.country) || /amerika|abd/.test(normTr(tour.country || ''))
+      ? `\n${visaEndDate === 'GREEN_PASSPORT' ? '🟢 Yeşil pasaport — Schengen vizesi gerekmez' : hasVisa ? `🛂 Vize var (bitiş ${dmy(visaEndDate)})` : greenNote ? `⚠️ Vize gerekebilir: ${greenNote}` : '⚠️ Geçerli vizesi görünmüyor'}` : '';
+    // Çocuk: tur başlangıcında 12 yaşından küçükse oda/fiyat elle kontrol edilsin (çocuk fiyatı CRM'den)
+    const yas = (() => { const b = String(c.birthDate || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(b)) return null; const t = String(tour.startDate || today()).slice(0, 10); let a = +t.slice(0, 4) - +b.slice(0, 4); if (t.slice(5) < b.slice(5)) a--; return a; })();
+    const childLine = yas != null && yas < 12 ? `\n👶 Çocuk (${yas} yaş) — oda tipi ve çocuk fiyatını CRM'den kontrol edin` : '';
+    await edit(token, chatId, msgId, `✅ *${name}* "${tour.name}" turuna eklendi\n🛏 ${rt}${price ? ` · ${price.amount} ${price.currency || ''}` : ' · fiyat yok'}\n📘 ${pp?.passportNo || 'pasaport yok'}${visaLine}${childLine}\n👥 Turda ${count} kişi — oda arkadaşı ve ödemeleri CRM'den girin.`,
       [[{ text: '👤 Müşteri kartı', url: `https://crm.paydostur.com/?musteri=${encodeURIComponent(custId)}` }]]);
   }
 };
