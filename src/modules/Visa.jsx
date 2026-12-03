@@ -12,6 +12,7 @@ import { logActivity, vizeEvrakLinkCall, VIZE_EVRAK_TIPLER } from '../lib/api.js
 import { buildInfoMail, buildRandevuMail, sendVisaMail, visaMailSubject, visaMailTo } from '../lib/visamail.js';
 import { normalizeTr, titleCaseTr, trHas, fullNameTr } from '../lib/turkish.js';
 import { useEffect, useMemo, useState } from 'react';
+import { visaDurationStats, visaTimingNote, visaGroupComment, visaResultClosed, setVisaResultFallback } from '../lib/visastats.js';
 import { fingerprintStatus } from '../lib/travel.js';
 
 
@@ -48,10 +49,10 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
       // Firestore'a tek seferde yaz (400'lük gruplar)
       for (let i = 0; i < targets.length; i += 400) {
         const batch = writeBatch(db);
-        targets.slice(i, i + 400).forEach(v => batch.set(doc(db, 'visa_applications', v._docId || String(v.id)), { ...patch, updatedAt: now }, { merge: true }));
+        targets.slice(i, i + 400).forEach(v => batch.set(doc(db, 'visa_applications', v._docId || String(v.id)), { ...patch, ...(visaResultClosed(patch) && !visaResultClosed(v) && !v.resultAt ? { resultAt: now } : {}), updatedAt: now }, { merge: true }));
         await batch.commit();
       }
-      setVisaApplications(prev => prev.map(v => ids.has(v.id) ? { ...v, ...patch } : v));
+      setVisaApplications(prev => prev.map(v => ids.has(v.id) ? { ...v, ...patch, ...(visaResultClosed(patch) && !visaResultClosed(v) && !v.resultAt ? { resultAt: now } : {}) } : v));
       addToUndo?.({ type: 'update', undo: () => {
         const map = new Map(before.map(v => [v.id, v]));
         setVisaApplications(prev => prev.map(v => map.get(v.id) || v));
@@ -482,6 +483,19 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
   const visaClosed = (v) => /(^|\s)(onay|red|iptal)/.test(normalizeTr(v?.status));
   // Ülke boşsa vize türü adından bulunur ("Almanya Ticari" → Almanya); bot da aynısını yapar (countryFromTypeName)
   const countryOfVisa = (v) => v?.country || bulkCountryFor(visaCategories.find(c => c.id === (v?.categoryId || v?.category)) || selectedCategory, v?.visaDuration || v?.visaType);
+  // ⏱️ Randevu → sonuç süreleri (ülke + tür); yorumlar listede ve detayda
+  const visaStats = useMemo(() => {
+    // Eski onaylı başvurular: sonuç günü yoksa müşteri kartına o ülkenin vizesinin eklendiği gün (randevudan sonra 120 gün içinde)
+    setVisaResultFallback((v) => {
+      const c = findVisaCust(v.customerId); const a = String(v.appointmentDate || '').slice(0, 10);
+      if (!c || !/^\d{4}-\d{2}-\d{2}$/.test(a)) return '';
+      const ulke = normalizeTr(countryOfVisa(v)); const son = new Date(new Date(a + 'T12:00:00').getTime() + 120 * 86400000).toISOString().slice(0, 10);
+      return safeParseJSON(c.schengenVisas).filter(x => normalizeTr(x.country) === ulke).map(x => String(x.createdAt || '').slice(0, 10)).filter(d => d >= a && d <= son).sort()[0] || '';
+    });
+    return visaDurationStats(visaApplications, countryOfVisa);
+  }, [visaApplications, customers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [showDurations, setShowDurations] = useState(false);
+  const timingStyle = (tone) => ({ display: 'block', marginTop: '6px', fontSize: '11px', color: tone === 'warn' ? '#fbbf24' : tone === 'ok' ? '#34d399' : '#93c5fd' });
   const createBulkVisas = async () => {
     const bv = bulkVisa; if (!bv?.cat || !bv.type) return;
     const country = bv.country || bulkCountryFor(bv.cat, bv.type.name);
@@ -839,6 +853,8 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
       if (editingVisa) {
         const oldVisa = visaApplications.find(v => v.id === editingVisa.id);
         const updatedVisa = { ...formData, country: countryOfVisa(formData), id: editingVisa.id, _docId: editingVisa._docId };
+        // Sonuç günü: Onay/Red'e ilk alındığı an (vize süre analizi için)
+        if (visaResultClosed(updatedVisa) && !visaResultClosed(oldVisa) && !updatedVisa.resultAt) updatedVisa.resultAt = new Date().toISOString();
         const updated = visaApplications.map(v => v.id === editingVisa.id ? updatedVisa : v);
         setVisaApplications(updated);
         addToUndo?.({ type: 'update', undo: () => setVisaApplications(visaApplications.map(v => v.id === editingVisa.id ? oldVisa : v)) });
@@ -1949,6 +1965,36 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
         </select>
       </div>
 
+      {/* ⏱️ Vize süreleri: ülke + tür bazında randevu → sonuç */}
+      <div style={{ marginBottom: '10px' }}>
+        <button onClick={() => setShowDurations(v => !v)} style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(96,165,250,0.4)', background: showDurations ? 'rgba(96,165,250,0.2)' : 'rgba(96,165,250,0.08)', color: '#93c5fd', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>⏱️ Vize süreleri {showDurations ? '▲' : '▼'}</button>
+        {showDurations && (() => {
+          const rows = [...visaStats.values()].filter(g => g.n || g.onay + g.red).sort((a, b) => b.n - a.n || (b.onay + b.red) - (a.onay + a.red));
+          const th = { textAlign: 'left', padding: '6px 8px', color: '#94a3b8', fontWeight: 600, fontSize: '11px', whiteSpace: 'nowrap' };
+          const td = { padding: '6px 8px', fontSize: '12px', color: '#e8f1f8', borderTop: '1px solid rgba(255,255,255,0.06)', verticalAlign: 'top' };
+          return (
+            <div style={{ marginTop: '8px', background: 'rgba(96,165,250,0.05)', border: '1px solid rgba(96,165,250,0.2)', borderRadius: '10px', padding: '10px', overflowX: 'auto' }}>
+              {rows.length ? (
+                <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+                  <thead><tr><th style={th}>Ülke · Tür</th><th style={th}>Sonuç</th><th style={th}>Genelde</th><th style={th}>En kısa–uzun</th><th style={th}>Son 3 ay</th><th style={th}>Yorum</th></tr></thead>
+                  <tbody>{rows.map(g => (
+                    <tr key={g.country + g.type}>
+                      <td style={{ ...td, fontWeight: 600, whiteSpace: 'nowrap' }}>{g.country}{g.type ? <span style={{ color: '#94a3b8', fontWeight: 400 }}> · {g.type}</span> : null}</td>
+                      <td style={td}>{g.n} süreli{g.onay + g.red ? <span style={{ color: '#94a3b8' }}> · {g.onay} onay{g.red ? ` · ${g.red} ret` : ''}</span> : null}</td>
+                      <td style={{ ...td, fontWeight: 700, color: '#93c5fd' }}>{g.med != null ? `${g.med} gün` : '—'}</td>
+                      <td style={td}>{g.n ? `${g.min}–${g.max}` : '—'}</td>
+                      <td style={td}>{g.recentN ? `${g.recentMed} gün (${g.recentN})` : '—'}</td>
+                      <td style={{ ...td, color: '#cbd5e1', minWidth: '220px' }}>{visaGroupComment(g)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              ) : <div style={{ fontSize: '12px', color: '#94a3b8' }}>Henüz süresi hesaplanabilen başvuru yok.</div>}
+              <div style={{ marginTop: '8px', fontSize: '10.5px', color: '#64748b' }}>Süre = randevu günü → sonuç günü. Sonuç günü: Onay/Red'e alındığı gün, iDATA "pasaport geldi" maili ya da bot onayı. Eski başvurularda sonuç günü kaydı yoksa sayılmaz (tahmin edilmez).</div>
+            </div>
+          );
+        })()}
+      </div>
+
       {/* Durum filtresi: tek bakışta görünen renkli etiketler (önceden açılır menü içindeydi).
           Sayılar seçili ülke filtresine göre; seçili etikete tekrar tıklamak "Tümü"ne döner. */}
       {(() => {
@@ -2085,6 +2131,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                       {v.idataFisUrl && <a href={v.idataFisUrl} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} style={{ display: 'inline-block', marginTop: '4px', marginRight: '8px', fontSize: '11px', color: '#60a5fa' }}>📎 iDATA fişi</a>}
                       {idataPasaportText(v) && <span style={{ display: 'inline-block', marginTop: '6px', marginRight: '6px', fontSize: '11px', padding: '3px 8px', borderRadius: '6px', fontWeight: 700, background: v.idataPasaport === 'teslim' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)', color: v.idataPasaport === 'teslim' ? '#34d399' : '#fbbf24', border: `1px solid ${v.idataPasaport === 'teslim' ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)'}` }}>{idataPasaportText(v)}</span>}
                       {idataSecimText(v) && <span title="iDATA tarih seçme maili geldi — iDATA'dan randevu tarihi seçilmezse hak iptal olur" style={{ display: 'inline-block', marginTop: '6px', fontSize: '11px', padding: '3px 8px', borderRadius: '6px', fontWeight: 700, background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.4)' }}>{idataSecimText(v)}</span>}
+                      {(() => { const n = visaTimingNote(v, visaStats, countryOfVisa); return n ? <span style={timingStyle(n.tone)}>{n.text}</span> : null; })()}
                       {visaFutureDate(v) && (
                         <span style={{ display: 'inline-block', marginTop: '6px', fontSize: '11px', padding: '3px 8px', borderRadius: '6px', fontWeight: 700, background: 'rgba(168,85,247,0.15)', color: '#c084fc', border: '1px solid rgba(168,85,247,0.35)' }}>
                           ⏳ Başvuru {formatDate(v.processDate)} tarihinde yapılacak · {getDaysLeft(v.processDate)} gün
@@ -2338,6 +2385,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                   {selectedVisa.pnr && <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#94a3b8' }}>PNR: {selectedVisa.pnr}{selectedVisa.takipNo && ` · Başvuru Takip No: ${selectedVisa.takipNo}`}</p>}
                 </div>
               )}
+              {(() => { const n = visaTimingNote(selectedVisa, visaStats, countryOfVisa); return n ? <p style={{ ...timingStyle(n.tone), margin: 0, fontSize: '12px', fontWeight: 600 }}>{n.text}</p> : null; })()}
               {selectedVisa.takipNo && !selectedVisa.appointmentDate && <p style={{ margin: 0, fontSize: '12px', color: '#94a3b8' }}>🧾 Başvuru Takip No: <b style={{ color: '#e8f1f8' }}>{selectedVisa.takipNo}</b></p>}
               {selectedVisa.idataFisUrl && <a href={selectedVisa.idataFisUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px', color: '#60a5fa' }}>📎 iDATA teslim fişini aç</a>}
               {idataPasaportText(selectedVisa) && <p style={{ margin: 0, fontSize: '12px', fontWeight: 700, color: selectedVisa.idataPasaport === 'teslim' ? '#34d399' : '#fbbf24' }}>{idataPasaportText(selectedVisa)}</p>}
