@@ -464,6 +464,21 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
     });
     return out;
   }, [visaApplications]);
+  // Vize ücreti Ödendi/Ödenmedi: kayıtlı başvuruda anında kaydedilir ("Değişiklikleri Kaydet" gerekmez).
+  // Yalnız bu iki alan yazılır — formdaki diğer kaydedilmemiş değişiklikler formda kalır.
+  const setPaymentNow = async (ps) => {
+    const patch = { paymentStatus: ps, paymentStatusManual: true };
+    setFormData(f => ({ ...f, ...patch }));
+    if (!editingVisa) return; // yeni başvuru: kaydedilince yazılır
+    if (editingVisa.paymentStatus === ps && editingVisa.paymentStatusManual) return;
+    const now = new Date().toISOString();
+    try {
+      await setDoc(doc(db, 'visa_applications', editingVisa._docId || String(editingVisa.id)), { ...patch, updatedAt: now }, { merge: true });
+      setVisaApplications(prev => prev.map(v => v.id === editingVisa.id ? { ...v, ...patch, updatedAt: now } : v));
+      setEditingVisa(v => v ? { ...v, ...patch } : v);
+      showToast?.(`💾 Vize ücreti: ${ps}`, 'success');
+    } catch (e) { showToast?.('Kaydedilemedi: ' + e.message, 'error'); }
+  };
   const visaClosed = (v) => /(^|\s)(onay|red|iptal)/.test(normalizeTr(v?.status));
   // Ülke boşsa vize türü adından bulunur ("Almanya Ticari" → Almanya); bot da aynısını yapar (countryFromTypeName)
   const countryOfVisa = (v) => v?.country || bulkCountryFor(visaCategories.find(c => c.id === (v?.categoryId || v?.category)) || selectedCategory, v?.visaDuration || v?.visaType);
@@ -1447,7 +1462,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                 <label style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginBottom: '8px' }}>Vize Ücreti</label>
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                   {paymentStatuses.map(ps => (
-                    <button key={ps} type="button" onClick={() => setFormData({...formData, paymentStatus: ps, paymentStatusManual: true})} style={{ flex: 1, padding: '10px', background: formData.paymentStatus === ps ? (ps === 'Ödendi' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)') : 'rgba(255,255,255,0.05)', border: formData.paymentStatus === ps ? `2px solid ${ps === 'Ödendi' ? '#10b981' : '#ef4444'}` : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: formData.paymentStatus === ps ? (ps === 'Ödendi' ? '#10b981' : '#ef4444') : '#94a3b8', cursor: 'pointer', fontSize: '12px', fontWeight: formData.paymentStatus === ps ? '600' : '400' }}>
+                    <button key={ps} type="button" onClick={() => setPaymentNow(ps)} style={{ flex: 1, padding: '10px', background: formData.paymentStatus === ps ? (ps === 'Ödendi' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)') : 'rgba(255,255,255,0.05)', border: formData.paymentStatus === ps ? `2px solid ${ps === 'Ödendi' ? '#10b981' : '#ef4444'}` : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: formData.paymentStatus === ps ? (ps === 'Ödendi' ? '#10b981' : '#ef4444') : '#94a3b8', cursor: 'pointer', fontSize: '12px', fontWeight: formData.paymentStatus === ps ? '600' : '400' }}>
                       {ps === 'Ödendi' ? '✓' : '✗'} {ps}
                     </button>
                   ))}
