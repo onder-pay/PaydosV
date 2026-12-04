@@ -93,8 +93,11 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
     const b = (await bRef.get()).data();
     if (b && b.tip === 'geldi') { patch.idataPasaport = 'geldi'; patch.idataGeldiAt = b.at || patch.idataFisAt; geldiNote = `\n🛂 *Pasaportu teslim alabilirsiniz* — iDATA'ya ${dmy(String(b.at || '').slice(0, 10))} tarihinde gelmiş`; await bRef.delete(); }
   } catch (e) { console.warn('[idatafis] bekleyen:', e.message); }
+  // Başvuru reddedilmişse bu görsel çoğu zaman ret mektubu + etiketli pasaporttur → ret belgesi olarak da saklanır
+  const redMi = /(^|\s)red/.test(normTr(v.status));
+  if (redMi) { patch.retBelgeUrl = url; if (!v.resultAt) patch.resultAt = patch.idataFisAt; }
   await v._ref.set(patch, { merge: true });
-  return `${head}\n\n${yakin ? `🔎 Ad birebir değil: fişte "${kim}", CRM'de "${titleCaseTr(v.customerName || '')}" — doğru kişi mi kontrol edin\n` : ''}✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 Fiş görüntüsü saklandı${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
+  return `${head}\n\n${yakin ? `🔎 Ad birebir değil: fişte "${kim}", CRM'de "${titleCaseTr(v.customerName || '')}" — doğru kişi mi kontrol edin\n` : ''}✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 ${redMi ? 'Görüntü ret mektubu olarak da saklandı' : 'Fiş görüntüsü saklandı'}${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
 };
 
 module.exports = { handleIdataFis, normalizeFis };

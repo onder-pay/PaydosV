@@ -52,7 +52,17 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
   }
   const v = cand[0];
   if (/onay/.test(normTr(v.status))) return `${head}${reasonTxt}\n\n⚠️ *${esc(titleCaseTr(v.customerName))}* başvurusu CRM'de *${esc(v.status)}* görünüyor — ret mektubuyla çelişiyor, durum DEĞİŞTİRİLMEDİ. Kontrol edin.`;
-  if (/(^|\s)red/.test(normTr(v.status))) return `${head}${reasonTxt}\n\nℹ️ *${esc(titleCaseTr(v.customerName))}* başvurusu zaten *${esc(v.status)}* — değişiklik yok.`;
+  if (/(^|\s)red/.test(normTr(v.status))) {
+    // Zaten Reddedildi: durum aynı kalır ama mektup görseli / gerekçe / sonuç günü eksikse yine saklanır
+    const p2 = {};
+    if (!v.resultAt) p2.resultAt = new Date().toISOString();
+    if (reasons.length && !(Array.isArray(v.redReasons) && v.redReasons.length)) p2.redReasons = reasons;
+    if (ymdOk(json.decisionDate) && !v.redDate) p2.redDate = json.decisionDate;
+    if (takip && !v.takipNo) p2.takipNo = takip;
+    try { p2.retBelgeUrl = await toStorage(b64, `ret_${digits(takip) || Date.now()}`); } catch (e) { console.warn('[ret] görsel:', e.message); }
+    if (Object.keys(p2).length) await v._ref.set({ ...p2, updatedAt: new Date().toISOString() }, { merge: true });
+    return `${head}${reasonTxt}\n\nℹ️ *${esc(titleCaseTr(v.customerName))}* başvurusu zaten *${esc(v.status)}*${p2.retBelgeUrl ? `\n📎 Ret mektubu görseli başvuruya eklendi${v.retBelgeUrl ? ' (öncekinin yerine)' : ''}` : ''}${p2.redReasons ? '\n📝 Gerekçe kaydedildi' : ''}`;
+  }
 
   const settings = (await db.collection('app_settings').doc('main').get()).data() || {};
   const lbl = statusLabels(settings, 'Reddedildi');

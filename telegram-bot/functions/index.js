@@ -491,6 +491,7 @@ Pasaport:
 - expiryDate: "GECERLILIK TARIHI / DATE OF EXPIRY" alaninda YAZAN tarih. Verilis tarihine 10 yil ekleyerek TAHMIN ETME.
 
 iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir", "BAŞVURU TAKİP NO", sag ustte iDATA logosu — PASAPORT DEGILDIR, uzerinde pasaport no yazsa bile type "idatafis"):
+!!! Pasaport KAPAGINA yapistirilmis kucuk iDATA ETIKETI (barkod + S4097636 + ad + pasaport no) FIS DEGILDIR. Gorselde konsolosluk mektubu varsa (numarali kutular 1-16, "Visum", "Visumantrag", "abgelehnt", "ABLEHNUNGSBESCHEID", "Gründe", "Anmerkungen", "refus", "rifiuto") — ustunde etiketli pasaport olsa bile — type "ret" yaz, takipNo/ad/pasaport no etiketten.
 {"type":"idatafis","takipNo":"","firstName":"","lastName":"","passportNo":"","basvuruTarihi":"YYYY-MM-DD","seyahatTarihi":"YYYY-MM-DD","birthDate":"YYYY-MM-DD"}
 - takipNo: "BAŞVURU TAKİP NO" yanindaki kod AYNEN (orn S4092386 — bastaki harf dahil)
 - lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
