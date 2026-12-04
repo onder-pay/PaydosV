@@ -500,7 +500,7 @@ iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir"
 Vize RET karari (konsolosluk mektubu: "ABLEHNUNGSBESCHEID" / "Refus de visa" / "Rifiuto del visto" / "Refusal of visa" / "Denegación de visado" — ustunde iDATA etiketli pasaport olabilir; pasaport fotografi DEGILDIR, type "ret"):
 {"type":"ret","country":"","firstName":"","lastName":"","passportNo":"","takipNo":"","decisionDate":"YYYY-MM-DD","reasons":[""]}
 - country: reddeden ulke Turkce (Almanca mektup / "Auslandsvertretung" → "Almanya"; Fransizca → "Fransa"; Italyanca → "İtalya")
-- iDATA etiketi varsa: takipNo = etiketteki kod (orn S4098668), ad soyad ve pasaport no etiketten (GULGUN TUGAL, U25249242). Yoksa hitap satirindaki soyad ("Frau TUGAL" → lastName "TUGAL")
+- iDATA etiketi varsa: takipNo = etiketteki kod (orn S4098668 — S + 7 RAKAM; "/" ya da harf okursan rakami tekrar bak), ad soyad ve pasaport no etiketten (GULGUN TUGAL, U25249242). Etikette isim "AD SOYAD" sirasindadir: "RAMAZAN TATLISU" → firstName RAMAZAN, lastName TATLISU. Yoksa hitap satirindaki soyad ("Frau TUGAL" → lastName "TUGAL")
 - reasons: YALNIZ ISARETLI (X / ✓) kutularin gerekcesi, Turkce kisa (orn "Seyahat amacı ve koşulları kanıtlanmadı", "Yeterli maddi imkan kanıtlanmadı", "Geri dönüş niyeti şüpheli", "Sahte/değiştirilmiş belge"). Isaret gorunmuyorsa bos dizi — TAHMIN ETME
 - decisionDate: mektubun tarihi gorunuyorsa
 

@@ -25,8 +25,15 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
 
   const visas = (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
   let cand = [], how = '';
-  // 1) takip no
-  if (digits(takip).length >= 5) { cand = visas.filter(v => v.takipNo && digits(v.takipNo) === digits(takip)); how = 'takip no'; }
+  // 1) takip no — etiket fotoğrafında bir hane bozuk okunabiliyor ("S409/549": '/' aslında 7). Bozuk tek karakter varsa
+  //    0-9 denenir; yalnız TEK başvuru tutarsa kabul edilir.
+  const tNorm = takip.replace(/^[A-Z]/, '');
+  const takipAdaylari = /^\d{5,10}$/.test(tNorm) ? [tNorm]
+    : (/^\d+[^\d]\d+$/.test(tNorm) ? [...Array(10).keys()].map(d => tNorm.replace(/[^\d]/, String(d))) : []);
+  if (takipAdaylari.length) {
+    const hits = visas.filter(v => v.takipNo && takipAdaylari.includes(digits(v.takipNo)));
+    if (takipAdaylari.length === 1 || hits.length === 1) { cand = hits; how = takipAdaylari.length > 1 ? `takip no (okunan ${takip} → ${hits[0]?.takipNo || '?'})` : 'takip no'; }
+  }
   // 2) pasaport no → müşteri
   if (!cand.length && pno) {
     const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
@@ -39,7 +46,10 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
     const { matchVisas, similarVisas } = require('./gelenmail');
     const row = { name: ad, pnr: '', purpose: json.country || '' };
     const soy = lastWord(json.lastName);
-    if (json.firstName) cand = matchVisas(row, visas).filter(v => lastWord(v.customerName) === soy);
+    // Ad/soyad yer değiştirmiş okunabiliyor (etikette "RAMAZAN TATLISU" → lastName RAMAZAN). matchVisas sırasız eşleştirir;
+    // soyad şartı: CRM'deki soyad, okunan ad-soyad kelimelerinden biri olmalı
+    const okunan = new Set(normTr(ad).split(/\s+/).filter(Boolean));
+    if (json.firstName) cand = matchVisas(row, visas).filter(v => okunan.has(lastWord(v.customerName)));
     else cand = visas.filter(v => !closed(v) && lastWord(v.customerName) === soy && (!json.country || !v.country || normTr(v.country) === normTr(json.country)));
     how = 'ad';
     if (!cand.length) benzer = similarVisas(row, visas);
