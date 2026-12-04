@@ -454,13 +454,16 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
     return cat.countries.find(c => n.includes(normalizeTr(c))) || '';
   };
   // 🔁 Aynı kişinin birden çok başvurusu karışmasın: başvurular sırayla numaralanır (1., 2. …), sonuçlananlar (Onay/Red/İptal) soluk gösterilir
+  const visaWhen = (v) => String(v.appointmentDate || v.applicationDate || v.createdAt || '').slice(0, 10);
   const visaSeq = useMemo(() => { // her tuş vuruşunda yeniden hesaplanmasın
     const by = new Map();
-    visaApplications.forEach(v => { const k = v.customerId != null && v.customerId !== '' ? `id:${v.customerId}` : `ad:${normalizeTr(v.customerName)}`; if (!by.has(k)) by.set(k, []); by.get(k).push(v); });
+    // Aynı kişi + AYNI ÜLKE: Amerika başvurusunun "önceki"si Almanya vizesi olmasın (karışıklık)
+    visaApplications.forEach(v => { const k = `${v.customerId != null && v.customerId !== '' ? `id:${v.customerId}` : `ad:${normalizeTr(v.customerName)}`}|${normalizeTr(extractVisaCountry(v) || '')}`; if (!by.has(k)) by.set(k, []); by.get(k).push(v); });
     const out = new Map();
     by.forEach(list => {
       if (list.length < 2) return;
-      const sorted = [...list].sort((a, b) => String(a.applicationDate || a.createdAt || '').localeCompare(String(b.applicationDate || b.createdAt || '')));
+      // Sıra: randevu → başvuru → kayıt tarihi (kayıt tarihi tek başına yanıltıyordu: sonradan girilen eski başvuru "yeni" görünüyordu)
+      const sorted = [...list].sort((a, b) => visaWhen(a).localeCompare(visaWhen(b)));
       sorted.forEach((v, i) => out.set(v.id, { n: i + 1, total: sorted.length, others: sorted.filter(x => x !== v) }));
     });
     return out;
@@ -1229,7 +1232,7 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                   </div>
                   {editingVisa && visaSeq.get(editingVisa.id) && (() => { const q = visaSeq.get(editingVisa.id); return (
                     <div style={{ marginTop: '8px', padding: '8px 10px', background: visaClosed(editingVisa) ? 'rgba(148,163,184,0.1)' : 'rgba(249,115,22,0.1)', border: `1px solid ${visaClosed(editingVisa) ? 'rgba(148,163,184,0.3)' : 'rgba(249,115,22,0.35)'}`, borderRadius: '8px', fontSize: '12px', color: visaClosed(editingVisa) ? '#94a3b8' : '#fb923c', fontWeight: 600 }}>
-                      {visaClosed(editingVisa) ? `🗄️ Bu ESKİ başvuru (${q.n}/${q.total}) — sonuçlanmış.` : `🔁 Bu kişinin ${q.n}. başvurusu.`} Diğer başvuruları: {q.others.map(x => `${formatDate(String(x.applicationDate || x.createdAt || '').slice(0, 10))} ${x.visaDuration || x.country || ''} (${x.status || '?'})`).join(' · ')}
+                      {visaClosed(editingVisa) ? `🗄️ Bu ESKİ başvuru (${q.n}/${q.total}) — sonuçlanmış.` : `🔁 Bu kişinin ${q.n}. ${extractVisaCountry(editingVisa) || ''} başvurusu.`} Aynı ülkedeki diğer başvuruları: {q.others.map(x => `${formatDate(visaWhen(x))} ${x.visaDuration || x.country || ''} (${x.status || '?'})`).join(' · ')}
                     </div>); })()}
                   {linked && selectedCategory?.id === 'schengen' && <FingerprintBox c={linked} showToast={showToast} compact />}
                   {/* Müşteri seçimi yalnızca başvuru sahipsizse (bağlı müşteri silinmiş / bulunamıyor) — normal kayıtta değiştirilemez */}
@@ -2121,10 +2124,11 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <h4 style={{ margin: 0, fontSize: '14px' }}>{cat.icon} {titleCaseTr(v.customerName)}{!findVisaCust(v.customerId) && <span title="CRM müşterisine bağlı değil — başvuruyu açıp müşteri seçin" style={{ color: '#f87171', marginLeft: '4px' }}>⚠️</span>}</h4>
                       <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#94a3b8' }}>{countryOfVisa(v)} - {v.visaType} {v.visaDuration && `(${v.visaDuration})`}</p>
-                      {visaSeq.get(v.id) && (() => { const q = visaSeq.get(v.id); const prev = q.others.filter(x => String(x.applicationDate || x.createdAt || '') <= String(v.applicationDate || v.createdAt || '')).slice(-1)[0];
-                        return <span title={q.others.map(x => `${formatDate(String(x.applicationDate || x.createdAt || '').slice(0, 10))} · ${x.status || ''}`).join('\n')}
+                      {visaSeq.get(v.id) && (() => { const q = visaSeq.get(v.id); const prev = q.n > 1 ? q.others.filter(x => visaWhen(x) <= visaWhen(v)).slice(-1)[0] : null;
+                        if (!visaClosed(v) && q.n === 1) return null; // ilk başvuruya "1. başvuru" yazmak gereksiz; sonrakiler zaten kendi rozetini taşır
+                        return <span title={q.others.map(x => `${formatDate(visaWhen(x))} · ${x.status || ''}`).join('\n')}
                           style={{ display: 'inline-block', marginTop: '6px', marginRight: '6px', fontSize: '11px', padding: '3px 8px', borderRadius: '6px', fontWeight: 700, background: visaClosed(v) ? 'rgba(148,163,184,0.12)' : 'rgba(249,115,22,0.15)', color: visaClosed(v) ? '#94a3b8' : '#fb923c', border: `1px solid ${visaClosed(v) ? 'rgba(148,163,184,0.3)' : 'rgba(249,115,22,0.4)'}` }}>
-                          {visaClosed(v) ? `🗄️ Eski başvuru (${q.n}/${q.total})` : `🔁 ${q.n}. başvuru`}{!visaClosed(v) && prev ? ` · önceki: ${prev.status || '?'} ${formatDate(String(prev.applicationDate || prev.createdAt || '').slice(0, 10))}` : ''}
+                          {visaClosed(v) ? `🗄️ Eski başvuru (${q.n}/${q.total})` : `🔁 ${q.n}. ${extractVisaCountry(v) || ''} başvurusu`}{!visaClosed(v) && prev ? ` · önceki: ${prev.status || '?'}${visaWhen(prev) ? ` (${formatDate(visaWhen(prev))})` : ''}` : ''}
                         </span>; })()}
                       {v.appointmentDate && <p style={{ margin: '4px 0 0', fontSize: '11px', color: '#64748b' }}>📅 {formatDate(v.appointmentDate)} {v.pnr && `• PNR: ${v.pnr}`}{v.takipNo && ` • Takip: ${v.takipNo}`}</p>}
                       {!v.appointmentDate && v.takipNo && <p style={{ margin: '4px 0 0', fontSize: '11px', color: '#64748b' }}>🧾 Takip: {v.takipNo}</p>}
