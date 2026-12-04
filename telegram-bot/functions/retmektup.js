@@ -20,7 +20,9 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
   const pno = String(json.passportNo || '').toUpperCase().replace(/\s+/g, '');
   const ad = `${json.firstName || ''} ${json.lastName || ''}`.replace(/\s+/g, ' ').trim();
   const reasons = (Array.isArray(json.reasons) ? json.reasons : []).map(x => String(x || '').trim()).filter(Boolean).slice(0, 8);
-  const head = `❌ *Vize RET kararı*${json.country ? ` — ${esc(json.country)}` : ''}\n👤 ${esc(titleCaseTr(ad) || '—')}${pno ? ` · 📘 ${pno}` : ''}${takip ? `\n🔢 Takip no: ${takip}` : ''}${ymdOk(json.decisionDate) ? `\n📅 Karar: ${dmy(json.decisionDate)}` : ''}`;
+  // Başlıktaki isim: başvuru bulunursa CRM'deki yazım (doğru sıra + Türkçe harf); bulunamazsa okunan
+  const headFor = (nm) => `❌ *Vize RET kararı*${json.country ? ` — ${esc(json.country)}` : ''}\n👤 ${esc(titleCaseTr(nm) || '—')}${pno ? ` · 📘 ${pno}` : ''}${takip ? `\n🔢 Takip no: ${takip}` : ''}${ymdOk(json.decisionDate) ? `\n📅 Karar: ${dmy(json.decisionDate)}` : ''}`;
+  const head = headFor(ad);
   const reasonTxt = reasons.length ? `\n📝 Gerekçe: ${reasons.map(esc).join(' · ')}` : '\n📝 Gerekçe okunamadı (işaretli kutular görünmüyor olabilir)';
 
   const visas = (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
@@ -67,7 +69,8 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
     return `${head}${reasonTxt}\n\n⚠️ ${cand.length ? `${cand.length} başvuru eşleşti, hangisi belli değil` : 'CRM\'de başvuru bulunamadı'} — durum değiştirilmedi, CRM'den elle "Reddedildi" yapın.${list ? `\n${cand.length ? 'Adaylar' : 'Benzer adlı açık başvurular'}:\n${list}` : ''}`;
   }
   const v = cand[0];
-  if (/onay/.test(normTr(v.status))) return `${head}${reasonTxt}\n\n⚠️ *${esc(titleCaseTr(v.customerName))}* başvurusu CRM'de *${esc(v.status)}* görünüyor — ret mektubuyla çelişiyor, durum DEĞİŞTİRİLMEDİ. Kontrol edin.`;
+  const headV = headFor(v.customerName || ad);
+  if (/onay/.test(normTr(v.status))) return `${headV}${reasonTxt}\n\n⚠️ *${esc(titleCaseTr(v.customerName))}* başvurusu CRM'de *${esc(v.status)}* görünüyor — ret mektubuyla çelişiyor, durum DEĞİŞTİRİLMEDİ. Kontrol edin.`;
   if (/(^|\s)red/.test(normTr(v.status))) {
     // Zaten Reddedildi: durum aynı kalır ama mektup görseli / gerekçe / sonuç günü eksikse yine saklanır
     const p2 = {};
@@ -77,7 +80,7 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
     if (takip && !v.takipNo) p2.takipNo = takip;
     try { p2.retBelgeUrl = await toStorage(b64, `ret_${digits(takip) || Date.now()}`); } catch (e) { console.warn('[ret] görsel:', e.message); }
     if (Object.keys(p2).length) await v._ref.set({ ...p2, updatedAt: new Date().toISOString() }, { merge: true });
-    return `${head}${reasonTxt}\n\nℹ️ *${esc(titleCaseTr(v.customerName))}* başvurusu zaten *${esc(v.status)}*${p2.retBelgeUrl ? `\n📎 Ret mektubu görseli başvuruya eklendi${v.retBelgeUrl ? ' (öncekinin yerine)' : ''}` : ''}${p2.redReasons ? '\n📝 Gerekçe kaydedildi' : ''}`;
+    return `${headV}${reasonTxt}\n\nℹ️ *${esc(titleCaseTr(v.customerName))}* başvurusu zaten *${esc(v.status)}*${p2.retBelgeUrl ? `\n📎 Ret mektubu görseli başvuruya eklendi${v.retBelgeUrl ? ' (öncekinin yerine)' : ''}` : ''}${p2.redReasons ? '\n📝 Gerekçe kaydedildi' : ''}`;
   }
 
   const settings = (await db.collection('app_settings').doc('main').get()).data() || {};
@@ -89,8 +92,9 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
   if (takip && !v.takipNo) patch.takipNo = takip;
   try { patch.retBelgeUrl = await toStorage(b64, `ret_${digits(takip) || Date.now()}`); } catch (e) { console.warn('[ret] görsel:', e.message); }
   await v._ref.set(patch, { merge: true });
-  const yakin = how === 'ad' && normTr(ad) !== normTr(v.customerName) ? `\n🔎 Ad birebir değil: mektupta "${esc(titleCaseTr(ad))}", CRM'de "${esc(titleCaseTr(v.customerName))}" — doğru kişi mi kontrol edin` : '';
-  return `${head}${reasonTxt}\n\n✅ *${esc(titleCaseTr(v.customerName))}* başvurusu *${esc(patch.status)}* yapıldı (${esc(v.country || v.visaDuration || 'vize')}, önceki: ${esc(v.status || '—')}; ${how} ile bulundu)${yakin}${patch.retBelgeUrl ? '\n📎 Ret mektubu görseli başvuruya eklendi' : ''}`;
+  const sirasiz = (x) => normTr(x).split(/\s+/).filter(Boolean).sort().join(' ');
+  const yakin = how === 'ad' && sirasiz(ad) !== sirasiz(v.customerName) ? `\n🔎 Ad birebir değil: mektupta "${esc(titleCaseTr(ad))}", CRM'de "${esc(titleCaseTr(v.customerName))}" — doğru kişi mi kontrol edin` : '';
+  return `${headV}${reasonTxt}\n\n✅ *${esc(titleCaseTr(v.customerName))}* başvurusu *${esc(patch.status)}* yapıldı (${esc(v.country || v.visaDuration || 'vize')}, önceki: ${esc(v.status || '—')}; ${how} ile bulundu)${yakin}${patch.retBelgeUrl ? '\n📎 Ret mektubu görseli başvuruya eklendi' : ''}`;
 };
 
 module.exports = { handleRetMektup };
