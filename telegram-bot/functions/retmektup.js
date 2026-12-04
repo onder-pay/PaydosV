@@ -52,6 +52,12 @@ const handleRetMektup = async ({ db, json, b64, toStorage }) => {
     if (json.firstName) cand = matchVisas(row, visas).filter(v => okunan.has(lastWord(v.customerName)));
     else cand = visas.filter(v => !closed(v) && lastWord(v.customerName) === soy && (!json.country || !v.country || normTr(v.country) === normTr(json.country)));
     how = 'ad';
+    // Açık başvuru yoksa: CRM'de zaten Reddedildi yapılmış aynı adlı başvuru (sırasız tam ad) — mektup görseli ona eklenir
+    if (!cand.length && json.firstName) {
+      const key = (x) => normTr(x).split(/\s+/).filter(Boolean).sort().join(' ');
+      cand = visas.filter(v => /(^|\s)red/.test(normTr(v.status)) && key(v.customerName) === key(ad));
+      if (cand.length > 1) cand = cand.sort((a, b) => String(b.appointmentDate || b.createdAt || '').localeCompare(String(a.appointmentDate || a.createdAt || ''))).slice(0, 1); // en son başvuru
+    }
     if (!cand.length) benzer = similarVisas(row, visas);
   }
   // Aynı kişinin birden çok başvurusu: açık olan tercih edilir
