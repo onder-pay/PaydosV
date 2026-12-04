@@ -3338,6 +3338,38 @@ const familyOf = (x) => (Array.isArray(x?.family) ? x.family : []).filter(f => f
 const findCust = (customers, id) => customers.find(x => String(x.id) === String(id) || String(x._docId) === String(id));
 const custAge = (x) => { const d = safeParseDate(x.birthDate); if (!d) return null; const n = new Date(); let a = n.getFullYear() - d.getFullYear(); if (n < new Date(n.getFullYear(), d.getMonth(), d.getDate())) a--; return a >= 0 && a < 130 ? a : null; };
 
+// Aile bağlantılarından çıkan eksik bağlantılar (iki yönlü yazılır):
+//   eşimin çocuğu → benim çocuğum · ebeveynimin eşi → ebeveynim · ebeveynimin diğer çocuğu → kardeşim · kardeşimin ebeveyni → ebeveynim
+// Döner: Map(id → yeni family dizisi) — yalnız değişenler. startIds'in bağlı olduğu bütün aile grubu tamamlanır.
+const familyClosure = (customers, startIds, base = new Map()) => {
+  const fam = new Map(base); // id → [{id, rel}]
+  const get = (id) => fam.has(id) ? fam.get(id) : familyOf(findCust(customers, id));
+  const relOf = (a, b) => (get(a).find(f => String(f.id) === String(b)) || {}).rel;
+  const link = (a, b, rel) => {
+    if (a === b || relOf(a, b) || !findCust(customers, a) || !findCust(customers, b)) return false;
+    fam.set(a, [...get(a), { id: b, rel }]);
+    if (!relOf(b, a)) fam.set(b, [...get(b), { id: a, rel: FAMILY_INV[rel] || 'Diğer' }]);
+    return true;
+  };
+  const ids = (id, rel) => get(id).filter(f => f.rel === rel).map(f => String(f.id));
+  // Grup: başlangıçtan bağlantılarla ulaşılan herkes
+  const group = new Set(); const q = [...startIds].map(String);
+  while (q.length) { const x = q.shift(); if (group.has(x)) continue; group.add(x); get(x).forEach(f => q.push(String(f.id))); }
+  for (let pass = 0, changed = true; changed && pass < 6; pass++) {
+    changed = false;
+    for (const me of [...group]) {
+      for (const sp of ids(me, 'Eş')) for (const ch of ids(sp, 'Çocuk')) changed = link(me, ch, 'Çocuk') || changed;
+      for (const pa of ids(me, 'Anne/Baba')) {
+        for (const sp of ids(pa, 'Eş')) changed = link(me, sp, 'Anne/Baba') || changed;
+        for (const kd of ids(pa, 'Çocuk')) changed = link(me, kd, 'Kardeş') || changed;
+      }
+      for (const kd of ids(me, 'Kardeş')) for (const pa of ids(kd, 'Anne/Baba')) changed = link(me, pa, 'Anne/Baba') || changed;
+      get(me).forEach(f => group.add(String(f.id)));
+    }
+  }
+  return new Map([...fam].filter(([id, f]) => f.length !== familyOf(findCust(customers, id)).length));
+};
+
 function FamilyBox({ c, customers, setCustomers, showToast, isMobile, onOpen }) {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
@@ -3369,11 +3401,26 @@ function FamilyBox({ c, customers, setCustomers, showToast, isMobile, onOpen }) 
     } catch (e) { showToast?.('Kaydedilemedi: ' + e.message, 'error'); return false; } finally { setBusy(false); }
   };
   const add = async (other, r) => {
-    const ok = await save([
-      [me, [...familyOf(me).filter(f => String(f.id) !== custKey(other)), { id: custKey(other), rel: r }]],
-      [other, [...familyOf(other).filter(f => String(f.id) !== myKey), { id: myKey, rel: FAMILY_INV[r] || 'Diğer' }]],
+    const oKey = custKey(other);
+    const base = new Map([
+      [myKey, [...familyOf(me).filter(f => String(f.id) !== oKey), { id: oKey, rel: r }]],
+      [oKey, [...familyOf(other).filter(f => String(f.id) !== myKey), { id: myKey, rel: FAMILY_INV[r] || 'Diğer' }]],
     ]);
-    if (ok) { showToast?.(`👨‍👩‍👧 ${fullNameTr(other)} aileye eklendi (${r})`, 'success'); setQ(''); setAdding(false); }
+    // Eşin çocukları, ebeveynin eşi, kardeşler… kendiliğinden bağlanır
+    const all = new Map([...base, ...familyClosure(customers, [myKey, oKey], base)]);
+    const extra = all.size - 2;
+    const ok = await save([...all].map(([id, f]) => [findCust(customers, id), f]).filter(([x]) => x));
+    if (ok) { showToast?.(`👨‍👩‍👧 ${fullNameTr(other)} aileye eklendi (${r})${extra > 0 ? ` · ${extra} kişinin aile bağlantısı da tamamlandı` : ''}`, 'success'); setQ(''); setAdding(false); }
+  };
+  // Önceden eklenmiş ailelerde eksik kalan bağlantılar (ör. eşin kartında çocuk yok)
+  const missing = (() => {
+    const m = familyClosure(customers, [myKey]);
+    const mine = m.get(myKey) || [];
+    return { all: m, list: mine.filter(f => !familyOf(me).some(x => String(x.id) === String(f.id))).map(f => ({ ...f, cust: findCust(customers, f.id) })).filter(f => f.cust) };
+  })();
+  const completeMissing = async () => {
+    const ok = await save([...missing.all].map(([id, f]) => [findCust(customers, id), f]).filter(([x]) => x));
+    if (ok) showToast?.('👨‍👩‍👧 Aile bağlantıları tamamlandı', 'success');
   };
   const remove = async (other) => {
     if (!window.confirm(`${fullNameTr(other)} aile listesinden çıkarılsın mı? (müşteri kaydı silinmez)`)) return;
@@ -3402,6 +3449,12 @@ function FamilyBox({ c, customers, setCustomers, showToast, isMobile, onOpen }) 
         );
       })}
       {!fam.length && !adding && <div style={{ fontSize: '12px', color: '#64748b' }}>Kayıtlı aile üyesi yok.</div>}
+      {missing.list.length > 0 && (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px', color: '#fbbf24', padding: '6px 10px', background: 'rgba(245,158,11,0.08)', border: '1px dashed rgba(245,158,11,0.35)', borderRadius: '8px' }}>
+          <span>Eksik bağlantı: {missing.list.map(f => `${fullNameTr(f.cust)} (${f.rel})`).join(', ')}</span>
+          <button type="button" disabled={busy} onClick={completeMissing} style={{ ...btn, marginLeft: 'auto', background: 'rgba(245,158,11,0.15)', borderColor: 'rgba(245,158,11,0.4)', color: '#fbbf24' }}>Tamamla</button>
+        </div>
+      )}
       {!adding && suggest.length > 0 && (
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', fontSize: '12px', color: '#94a3b8' }}>
           <span>Aile olabilir:</span>

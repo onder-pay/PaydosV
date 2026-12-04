@@ -392,7 +392,7 @@ ${raw.slice(0, 6000)}`;
       };
       // Çoklu pakette kişi adı her satırda tekrar etmez: oda/paket başına bir başlık satırı
       const items = list.flatMap(p => [...(multi ? [{ header: true, label: titleCaseTr(p.customerName) }] : []), ...mergeFlights(p.items || [])]);
-      const code = (c) => c === '€' ? 'EUR' : c === '$' ? 'USD' : c === '£' ? 'GBP' : c === '₺' ? 'TRY' : (c || 'EUR');
+      const code = (c) => c === '€' ? 'EUR' : c === '$' ? 'USD' : c === '£' ? 'GBP' : c === '₺' ? 'TRY' : c === '¥' ? 'CNY' : (c || 'EUR');
       const totals = {}; items.filter(it => !it.header).forEach(it => { const k = code(it.currency || '€'); totals[k] = (totals[k] || 0) + (parseFloat(it.amount) || 0); });
       const curCodes = Object.keys(totals); const curCode = curCodes[0] || 'EUR';
       const doc = new jsPDF();
@@ -571,6 +571,10 @@ ${raw.slice(0, 6000)}`;
 
   // Ayarlardan oda tipleri (varsayılan)
   const hotelRoomTypes = appSettings?.hotelRoomTypes || ['Single', 'Double', 'Triple', 'Suite'];
+  // Bu otelin oda tipleri: otele özel liste (formda girilir / fiyat listesinden okunur) yoksa Ayarlar'daki; + fiyat/kontenjan/rezervasyondakiler
+  const kindsOf = (h) => hotelRoomKinds(h, Array.isArray(h?.roomTypes) && h.roomTypes.length ? h.roomTypes : hotelRoomTypes);
+  const [priceAiBusy, setPriceAiBusy] = useState(false);
+  const [newRoomType, setNewRoomType] = useState('');
   // Oda tipinden kişi kapasitesi (Single=1, Triple=3, Quad=4, diğerleri=2)
   const roomCapacity = (rt) => { const s = normalizeTr(rt); if (/single|tek ki/.test(s)) return 1; if (/triple|uclu|3 ki/.test(s)) return 3; if (/quad|dortlu|4 ki/.test(s)) return 4; return 2; };
 
@@ -580,6 +584,7 @@ ${raw.slice(0, 6000)}`;
     priceList: [], // [{ id, startDate, endDate, currency, rates: { 'Single': { bb: 80, hb: 100 }, ... } }]
     season: '',
     notes: '',
+    roomTypes: [], // otele özel oda tipleri ("Vaperse Business Room (43 m²)") — boşsa Ayarlar'daki liste
     roomAllotment: {}, // { '2027-01-10': { Twin: 20, Single: 10, 'Suit Twin': 2 }, ... } — gece gece anlaşmalı oda sayısı (kontenjan)
     reservations: []
   };
@@ -993,7 +998,7 @@ ${raw.slice(0, 6000)}`;
       const doc = new jsPDF();
       const tr = pdfText(doc);
       const currency = fl.currency || '€';
-      const currencyCode = currency === '€' ? 'EUR' : currency === '$' ? 'USD' : currency === '£' ? 'GBP' : currency === '₺' ? 'TRY' : 'EUR';
+      const currencyCode = currency === '€' ? 'EUR' : currency === '$' ? 'USD' : currency === '£' ? 'GBP' : currency === '₺' ? 'TRY' : currency === '¥' ? 'CNY' : 'EUR';
       doc.setFontSize(20); doc.setTextColor(220, 53, 69); doc.text('Paydos Tur', 20, 20);
       doc.setFontSize(9); doc.setTextColor(100);
       doc.text(tr('Paydos Turizm ve Seyahat Acentalığı Sanayi ve Ticaret Limited Şirketi'), 20, 28);
@@ -1125,7 +1130,7 @@ ${raw.slice(0, 6000)}`;
 
       // Para birimi (ilk rezervasyondan)
       const currency = reservations[0].currency || '€';
-      const currencyCode = currency === '€' ? 'EUR' : currency === '$' ? 'USD' : currency === '£' ? 'GBP' : currency === '₺' ? 'TRY' : 'EUR';
+      const currencyCode = currency === '€' ? 'EUR' : currency === '$' ? 'USD' : currency === '£' ? 'GBP' : currency === '₺' ? 'TRY' : currency === '¥' ? 'CNY' : 'EUR';
 
       // Header
       doc.setFontSize(20);
@@ -2860,8 +2865,36 @@ ${raw.slice(0, 6000)}`;
             <input type="text" value={hotelForm.season} onChange={e => setHotelForm({...hotelForm, season: e.target.value})} placeholder="örn: Haziran-Eylül 2026" style={inputStyle} />
           </div>
 
+          {/* 🛏️ Bu otelin oda tipleri */}
           {(() => {
-            const kinds = hotelRoomKinds(hotelForm, hotelRoomTypes);
+            const own = Array.isArray(hotelForm.roomTypes) ? hotelForm.roomTypes : [];
+            const setOwn = (list) => setHotelForm(f => ({ ...f, roomTypes: list }));
+            const addType = () => { const t = newRoomType.replace(/\s+/g, ' ').trim(); if (!t) return; if (own.some(x => roomKey(x) === roomKey(t))) { showToast?.('Bu oda tipi zaten var', 'info'); return; } setOwn([...own, t]); setNewRoomType(''); };
+            const used = (t) => (hotelForm.reservations || []).some(r => roomKey(r.roomType) === roomKey(t)) || (hotelForm.priceList || []).some(p => Object.keys(p.rates || {}).some(k => roomKey(k) === roomKey(t)));
+            return (
+              <div style={{ background: 'rgba(168,85,247,0.06)', border: '1px solid rgba(168,85,247,0.22)', borderRadius: '10px', padding: '14px' }}>
+                <h3 style={{ margin: '0 0 4px', fontSize: '14px', color: '#c084fc' }}>🛏️ Oda Tipleri</h3>
+                <p style={{ margin: '0 0 10px', fontSize: '11px', color: '#94a3b8' }}>Bu otelin oda tipleri — rezervasyon, kontenjan ve fiyat tablosunda bunlar çıkar. Boş bırakılırsa Ayarlar'daki liste kullanılır ({hotelRoomTypes.join(', ')}). Fiyat listesini AI ile okutunca kendiliğinden dolar.</p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                  {own.map(t => (
+                    <span key={t} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 10px', borderRadius: '999px', background: 'rgba(168,85,247,0.15)', border: '1px solid rgba(168,85,247,0.35)', fontSize: '12px', color: '#e9d5ff' }}>
+                      {t}
+                      <button type="button" title={used(t) ? 'Bu tipte rezervasyon/fiyat var — yine de listeden çıkarılır, kayıtlar silinmez' : 'Çıkar'} onClick={() => setOwn(own.filter(x => x !== t))} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0, fontSize: '14px' }}>×</button>
+                    </span>
+                  ))}
+                  {!own.length && <span style={{ fontSize: '12px', color: '#64748b' }}>Otele özel oda tipi yok.</span>}
+                </div>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <input value={newRoomType} onChange={e => setNewRoomType(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addType(); } }} placeholder="örn: Business Room (43 m²)" style={{ ...inputStyle, flex: 1, minWidth: '200px' }} />
+                  <button type="button" onClick={addType} style={{ padding: '9px 14px', background: 'rgba(168,85,247,0.2)', border: '1px solid rgba(168,85,247,0.4)', borderRadius: '8px', color: '#e9d5ff', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>➕ Ekle</button>
+                  {!own.length && <button type="button" onClick={() => setOwn([...hotelRoomTypes])} style={{ padding: '9px 14px', background: 'none', border: '1px dashed rgba(168,85,247,0.4)', borderRadius: '8px', color: '#c084fc', cursor: 'pointer', fontSize: '12px' }}>Ayarlar'dakileri kopyala</button>}
+                </div>
+              </div>
+            );
+          })()}
+
+          {(() => {
+            const kinds = kindsOf(hotelForm);
             const al = hotelForm.roomAllotment || {};
             const dates = Object.keys(al).sort();
             const setAl = (next) => setHotelForm(f => ({ ...f, roomAllotment: next }));
@@ -3000,6 +3033,50 @@ ${raw.slice(0, 6000)}`;
                 <p style={{ margin: 0, fontSize: '11px', color: '#94a3b8' }}>Tarih dönemleri ekleyin. Her dönem için oda tipi × yemek konsepti fiyatları girin.</p>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <input type="file" accept="application/pdf,image/*" id="hotelPriceAiInput" style={{ display: 'none' }} onChange={async (e) => {
+                  const file = e.target.files?.[0]; e.target.value = '';
+                  if (!file) return;
+                  setPriceAiBusy(true);
+                  try {
+                    const r = await readHotelPriceList(file, kindsOf(hotelForm));
+                    const types = (r.roomTypes || []).map(x => String(x?.name || x || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+                    const nights = (r.nights || []).filter(n => isYmd(n.date)).sort((a, b) => a.date.localeCompare(b.date));
+                    if (!nights.length) { showToast?.('Belgede gece gece fiyat bulunamadı', 'warning'); return; }
+                    const concept = MEAL_CONCEPTS.includes(String(r.concept || '').toLowerCase()) ? String(r.concept).toLowerCase() : 'bb';
+                    const cur = { CNY: '¥', RMB: '¥', EUR: '€', USD: '$', GBP: '£', TRY: '₺', TL: '₺' }[String(r.currency || '').toUpperCase()] || r.currency || '€';
+                    const mk = window.prompt(`${nights.length} gece · ${types.length} oda tipi okundu (alış fiyatı, ${cur}).\n\nSatış fiyatı için alışa yüzde kaç eklensin?\nBoş bırakırsanız satış fiyatı girilmez (sonra elle).`, '');
+                    if (mk === null) return;
+                    const pct = parseFloat(String(mk).replace(',', '.'));
+                    const sellOf = (buy) => Number.isFinite(pct) && pct > 0 ? Math.round(buy * (1 + pct / 100)) : 0;
+                    // Ardışık gecelerde fiyatlar aynıysa tek dönem. Dönem bitişi = son geceden sonraki gün (fiyat hesabında bitiş günü hariç — çıkış günü gibi)
+                    const sig = (n) => JSON.stringify(Object.entries(n.prices || {}).filter(([, v]) => parseFloat(v) > 0).sort());
+                    const dayAfter = (d) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
+                    const periods = [];
+                    nights.forEach(n => {
+                      const last = periods[periods.length - 1];
+                      if (last && last._sig === sig(n) && last.endDate === n.date) { last.endDate = dayAfter(n.date); return; }
+                      const rates = {};
+                      Object.entries(n.prices || {}).forEach(([t, v]) => { const b = parseFloat(v) || 0; if (b > 0) rates[t] = { [concept]: { buy: b, sell: sellOf(b) } }; });
+                      periods.push({ id: generateUniqueId(), startDate: n.date, endDate: dayAfter(n.date), currency: cur, rates, _sig: sig(n), ...(n.label ? { note: n.label } : {}) });
+                    });
+                    periods.forEach(p => delete p._sig);
+                    let replace = false;
+                    if ((hotelForm.priceList || []).length) replace = window.confirm('Bu otelde zaten fiyat dönemi var.\n\nTAMAM = Eskileri SİL, yenilerini yükle\nİPTAL = Üstüne EKLE');
+                    const own = Array.isArray(hotelForm.roomTypes) ? hotelForm.roomTypes : [];
+                    const addTypes = [...types, ...periods.flatMap(p => Object.keys(p.rates))].filter((t, i, a) => a.findIndex(x => roomKey(x) === roomKey(t)) === i && !own.some(x => roomKey(x) === roomKey(t)));
+                    setHotelForm(f => ({
+                      ...f,
+                      roomTypes: [...own, ...addTypes],
+                      priceList: replace ? periods : [...(f.priceList || []), ...periods],
+                      enabledConcepts: [...new Set([...(f.enabledConcepts || []), concept])],
+                      ...(r.hotelName && !f.name ? { name: r.hotelName } : {}),
+                      ...(r.city && !f.city ? { city: r.city } : {}),
+                    }));
+                    showToast?.(`📄 ${periods.length} fiyat dönemi · ${addTypes.length} yeni oda tipi eklendi${sellOf(1) ? ` · satış +%${pct}` : ' · satış fiyatı boş'} — kontrol edip Kaydet'e basın`, 'success');
+                  } catch (err) { showToast?.('Fiyat listesi okunamadı: ' + err.message, 'error'); }
+                  finally { setPriceAiBusy(false); }
+                }} />
+                <button type="button" disabled={priceAiBusy} onClick={() => document.getElementById('hotelPriceAiInput')?.click()} style={{ padding: '8px 12px', background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', border: 'none', borderRadius: '8px', color: '#fff', cursor: priceAiBusy ? 'wait' : 'pointer', fontSize: '12px', fontWeight: '600' }}>{priceAiBusy ? '⏳ Okunuyor...' : '📄 Fiyat listesinden oku (AI)'}</button>
                 <input type="file" accept=".xlsx,.xls" id="hotelPriceExcelInput" style={{ display: 'none' }} onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
@@ -3085,7 +3162,7 @@ ${raw.slice(0, 6000)}`;
                             </tr>
                           </thead>
                           <tbody>
-                            {hotelRoomTypes.map(rt => (
+                            {kindsOf(hotelForm).filter(rt => p.rates?.[rt]).map(rt => (
                               <tr key={rt}>
                                 <td style={{ padding: '4px 8px', color: '#e2e8f0', fontWeight: '600' }}>{rt}</td>
                                 {concepts.map(c => {
@@ -3136,7 +3213,7 @@ ${raw.slice(0, 6000)}`;
         {showPriceModal && (
           <PricePeriodModal
             existing={editingPricePeriod}
-            roomTypes={hotelRoomTypes}
+            roomTypes={kindsOf(hotelForm)}
             concepts={hotelForm.enabledConcepts || ['bb']}
             onClose={() => { setShowPriceModal(false); setEditingPricePeriod(null); }}
             onSave={(period) => {
@@ -3494,7 +3571,7 @@ ${raw.slice(0, 6000)}`;
                               </tr>
                             </thead>
                             <tbody>
-                              {(appSettings?.hotelRoomTypes || ['Single','Double','Triple','Suite']).map(rt => (
+                              {kindsOf(h).filter(rt => p.rates?.[rt]).map(rt => (
                                 <tr key={rt}>
                                   <td style={{ padding: '4px 8px', color: '#e2e8f0', fontWeight: '600' }}>{rt}</td>
                                   {concepts.map(c => {
@@ -3854,7 +3931,7 @@ ${raw.slice(0, 6000)}`;
                         buyPrice: calc.totalBuy > 0 ? calc.totalBuy : resData.buyPrice,
                         currency: calc.currency || resData.currency});
                     }} style={selectStyle}>
-                      {(appSettings?.hotelRoomTypes || ['Single', 'Double', 'Triple', 'Suite']).map(rt => (
+                      {(() => { const l = kindsOf(h); return resData.roomType && !l.includes(resData.roomType) ? [resData.roomType, ...l] : l; })().map(rt => (
                         <option key={rt} value={rt}>{rt}</option>
                       ))}
                     </select>
@@ -3923,6 +4000,7 @@ ${raw.slice(0, 6000)}`;
                       <label style={labelStyle}>Para</label>
                       <select value={resData.currency} onChange={e => setResData({...resData, currency: e.target.value})} style={selectStyle}>
                         <option value="€">€</option>
+                        <option value="¥">¥ (CNY)</option>
                         <option value="$">$</option>
                         <option value="£">£</option>
                         <option value="₺">₺</option>
@@ -4234,6 +4312,7 @@ export function PricePeriodModal({ existing, roomTypes, concepts, onClose, onSav
               <label style={labelStyle}>Para</label>
               <select value={period.currency} onChange={e => setPeriod({...period, currency: e.target.value})} style={inputStyle}>
                 <option value="€">€</option>
+                <option value="¥">¥ (CNY)</option>
                 <option value="$">$</option>
                 <option value="£">£</option>
                 <option value="₺">₺</option>
@@ -4395,6 +4474,42 @@ Kurallar:
   const resp = await claudeRequest({
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 2000, output_config: { effort: 'low' }, messages: [{ role: 'user', content }] }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data?.error?.message || data?.error || `API ${resp.status}`);
+  if (data.stop_reason === 'refusal') throw new Error('AI bu belgeyi okumayı reddetti');
+  const out = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  const m = out.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('AI yanıtı okunamadı');
+  return JSON.parse(m[0]);
+};
+
+// 📄 Otel fiyat listesi (gün gün / dönem dönem) → oda tipleri + gece başı fiyat. Metinli PDF'te metin gider, değilse dosya.
+export const readHotelPriceList = async (file, roomTypes) => {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+  let text = '';
+  if (isPdf) { try { text = (await pdfFileText(file)).replace(/[ \t]+/g, ' ').trim(); } catch { text = ''; } }
+  const toB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onloadend = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
+  const prompt = `Bu bir otel fiyat listesi. SADECE geçerli JSON döndür, başka metin yazma:
+{"hotelName":"","city":"","currency":"","concept":"bb",
+ "roomTypes":[{"name":""}],
+ "nights":[{"date":"YYYY-MM-DD","label":"","prices":{"<oda tipi adı>":0}}]}
+Kurallar:
+- roomTypes: belgedeki HER oda tipi, belgede yazdığı gibi kısa ve anlaşılır ad (ör. "Vaperse Business Room (43 m²)", "Kimper Standard 2 Yatak Odalı (87 m²)"). Aynı adı iki kez yazma. Zaten kayıtlı tipler: ${JSON.stringify(roomTypes)} — aynı oda ise bu adı kullan.
+- nights: her gece için (konaklama gecesi) her oda tipinin GECELİK fiyatı; prices anahtarları roomTypes'taki adlarla BİREBİR aynı olsun. Fiyat dönem olarak verilmişse dönemin her gecesini ayrı yaz.
+- label: o gecenin dönem adı varsa ("1. Faz", "Fuar Arası").
+- Tablo sütunları birden fazla sayfaya/bloğa bölünmüşse satırları tarih sırasıyla eşleştir.
+- Sayılar: binlik ayırıcı nokta olabilir ("1.588" = 1588). Fiyatları sayı yaz.
+- currency: ISO kodu (CNY, EUR, USD, TRY…). concept: kahvaltı dahilse "bb", yarım pansiyon "hb", tam pansiyon "fb", her şey dahil "ai", sadece oda "ro".
+- Bulamadığın alanı boş bırak; tahmin etme.`;
+  const content = text.length > 200
+    ? [{ type: 'text', text: `FİYAT LİSTESİ METNİ (${file.name || 'fiyat'}):\n${text.slice(0, 60000)}\n\n${prompt}` }]
+    : [isPdf ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: await toB64(file) } }
+             : { type: 'image', source: { type: 'base64', media_type: file.type || 'image/jpeg', data: await toB64(file) } },
+       { type: 'text', text: prompt }];
+  const resp = await claudeRequest({
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 8000, output_config: { effort: 'low' }, messages: [{ role: 'user', content }] }),
   });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(data?.error?.message || data?.error || `API ${resp.status}`);

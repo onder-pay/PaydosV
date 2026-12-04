@@ -491,10 +491,18 @@ Pasaport:
 - expiryDate: "GECERLILIK TARIHI / DATE OF EXPIRY" alaninda YAZAN tarih. Verilis tarihine 10 yil ekleyerek TAHMIN ETME.
 
 iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir", "BAŞVURU TAKİP NO", sag ustte iDATA logosu — PASAPORT DEGILDIR, uzerinde pasaport no yazsa bile type "idatafis"):
+!!! Pasaport KAPAGINA yapistirilmis kucuk iDATA ETIKETI (barkod + S4097636 + ad + pasaport no) FIS DEGILDIR. Gorselde konsolosluk mektubu varsa (numarali kutular 1-16, "Visum", "Visumantrag", "abgelehnt", "ABLEHNUNGSBESCHEID", "Gründe", "Anmerkungen", "refus", "rifiuto") — ustunde etiketli pasaport olsa bile — type "ret" yaz, takipNo/ad/pasaport no etiketten.
 {"type":"idatafis","takipNo":"","firstName":"","lastName":"","passportNo":"","basvuruTarihi":"YYYY-MM-DD","seyahatTarihi":"YYYY-MM-DD","birthDate":"YYYY-MM-DD"}
 - takipNo: "BAŞVURU TAKİP NO" yanindaki kod AYNEN (orn S4092386 — bastaki harf dahil)
 - lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
+
+Vize RET karari (konsolosluk mektubu: "ABLEHNUNGSBESCHEID" / "Refus de visa" / "Rifiuto del visto" / "Refusal of visa" / "Denegación de visado" — ustunde iDATA etiketli pasaport olabilir; pasaport fotografi DEGILDIR, type "ret"):
+{"type":"ret","country":"","firstName":"","lastName":"","passportNo":"","takipNo":"","decisionDate":"YYYY-MM-DD","reasons":[""]}
+- country: reddeden ulke Turkce (Almanca mektup / "Auslandsvertretung" → "Almanya"; Fransizca → "Fransa"; Italyanca → "İtalya")
+- iDATA etiketi varsa: takipNo = etiketteki kod (orn S4098668), ad soyad ve pasaport no etiketten (GULGUN TUGAL, U25249242). Yoksa hitap satirindaki soyad ("Frau TUGAL" → lastName "TUGAL")
+- reasons: YALNIZ ISARETLI (X / ✓) kutularin gerekcesi, Turkce kisa (orn "Seyahat amacı ve koşulları kanıtlanmadı", "Yeterli maddi imkan kanıtlanmadı", "Geri dönüş niyeti şüpheli", "Sahte/değiştirilmiş belge"). Isaret gorunmuyorsa bos dizi — TAHMIN ETME
+- decisionDate: mektubun tarihi gorunuyorsa
 
 Schengen vize:
 {"type":"schengen","firstName":"","lastName":"","passportNo":"","country":"","visaNumber":"","entryType":"","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","stayDuration":""}
@@ -556,7 +564,7 @@ GG-AA-YYYY -> direkt kullan
   if (!m) return { dtype: null, json: null };
   try {
     const json = JSON.parse(m[0]);
-    const dtype = json.type === 'idatafis' ? 'idatafis' : json.type === 'residence' ? 'residence' : json.type === 'idcard' ? 'idcard' : json.type === 'passport' ? 'passport' : json.type === 'schengen' ? 'schengen' : json.type === 'usa' ? 'usa' : (json.passportNo ? 'passport' : json.visaNumber ? 'schengen' : json.endDate ? 'usa' : null);
+    const dtype = json.type === 'ret' ? 'ret' : json.type === 'idatafis' ? 'idatafis' : json.type === 'residence' ? 'residence' : json.type === 'idcard' ? 'idcard' : json.type === 'passport' ? 'passport' : json.type === 'schengen' ? 'schengen' : json.type === 'usa' ? 'usa' : (json.passportNo ? 'passport' : json.visaNumber ? 'schengen' : json.endDate ? 'usa' : null);
     // MRZ doğrulaması: bitiş tarihi (kontrol basamağı tutuyorsa) ve yabancı pasaportta ad/soyad/uyruk/numara
     if (dtype === 'passport') { const fx = applyMrz(json); if (fx.length) console.log('MRZ düzeltme:', fx.join(' | ')); } else { delete json.mrz1; delete json.mrz2; }
     console.log('Detected:', dtype, 'Name:', json.firstName, json.lastName);
@@ -1651,6 +1659,13 @@ exports.telegramBot = functions
     const { dtype, json } = await detectType(K, b64);
     if (!dtype || !json) {
       await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text: lastAiError ? ('❌ Okunamadı.\nSebep: ' + lastAiError) : '❌ Tanınamadı. Pasaport, kimlik kartı, oturma izni veya vize yükleyin.' });
+      return res.status(200).send('OK');
+    }
+
+    // ❌ Vize ret mektubu: başvuruyu "Reddedildi" yap, gerekçe + sonuç günü yaz — bkz. retmektup.js
+    if (dtype === 'ret') {
+      const text = await require('./retmektup').handleRetMektup({ db: cfg.db, json, b64, toStorage });
+      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
       return res.status(200).send('OK');
     }
 
