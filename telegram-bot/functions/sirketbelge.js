@@ -12,7 +12,9 @@ const ymdOk = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ''));
 const closed = (v) => /onay|red|iptal/.test(normTr(v.status));
 
 const TURLER = {
-  oda: { ad: 'Oda faaliyet belgesi', slots: ['oda_kaydi'], dosya: 'oda_faaliyet' },
+  // ay: geçerlilik (konsolosluk kuralı) — eskiyse uyarılır ve sonradan açılan başvurulara eklenmez
+  oda: { ad: 'Oda faaliyet belgesi', slots: ['oda_kaydi'], dosya: 'oda_faaliyet', ay: 3 },
+  sicilsuret: { ad: 'Oda sicil kayıt sureti', slots: ['sicil_kayit_sureti'], dosya: 'sicil_kayit_sureti', ay: 6 },
   vergi: { ad: 'Vergi levhası', slots: ['vergi_levhasi'], dosya: 'vergi_levhasi' },
   imza: { ad: 'İmza sirküleri', slots: ['imza_sirkuleri'], dosya: 'imza_sirkuleri' },
   sicil: { ad: 'Ticaret sicil gazetesi', slots: ['ticaret_sicil'], dosya: 'ticaret_sicil' },
@@ -21,6 +23,7 @@ const TURLER = {
 // PDF metninden tür (yoksa null)
 const turOfText = (text) => {
   const t = normTr(text);
+  if (/sicil kayit sureti|kayit sureti/.test(t)) return 'sicilsuret';
   if (/oda faaliyet belgesi|faaliyet belgesi|oda kayit belgesi/.test(t)) return 'oda';
   if (/vergi levhasi/.test(t)) return 'vergi';
   if (/imza sirkuleri/.test(t)) return 'imza';
@@ -29,8 +32,8 @@ const turOfText = (text) => {
 };
 
 const PROMPT = `Bu bir Turk sirket belgesi. SADECE gecerli JSON dondur:
-{"type":"sirket","belge":"oda|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":""}
-- belge: oda (Oda faaliyet / kayit belgesi), vergi (vergi levhasi), imza (imza sirkuleri), sicil (ticaret sicil gazetesi)
+{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":""}
+- belge: oda (Oda faaliyet belgesi), sicilsuret (Ticaret/Sanayi Odasi SICIL KAYIT SURETI), vergi (vergi levhasi), imza (imza sirkuleri), sicil (ticaret sicil gazetesi)
 - unvan: firmanin TAM ticaret unvani, Turkce harflerle aynen ("TURKEY QTS ULUSLARARASI ... LİMİTED ŞİRKETİ")
 - tarih: belgenin duzenlenme tarihi. vkn: vergi kimlik no varsa. Bulamadigin alani bos birak, tahmin etme.`;
 
@@ -57,8 +60,8 @@ const firmaUyar = (unvan, firma) => {
 // o firmadan sonradan açılan Vize Evrak başvurularına oradan otomatik eklenir (firmaBelgeleriniEkle).
 // Anahtar: unvanın ayırt edici ilk iki kelimesi ("TURKEY QTS ULUSLARARASI…" ve "Turkey QTS" → turkey_qts)
 const firmaKey = (unvan) => sigWords(unvan).slice(0, 2).join('_').replace(/[^a-z0-9_]/g, '').slice(0, 80);
-const ODA_GUN = 90;
-const odaTaze = (tarih) => !ymdOk(tarih) || (Date.now() - new Date(tarih + 'T12:00:00Z').getTime()) <= ODA_GUN * 86400000;
+// Belge geçerlilik süresini aşmış mı (tarih yoksa bilinmez → eski sayılmaz)
+const eskiBelge = (tur, tarih) => { const ay = TURLER[tur]?.ay; if (!ay || !ymdOk(tarih)) return false; const s = new Date(tarih + 'T12:00:00Z'); s.setUTCMonth(s.getUTCMonth() + ay); return Date.now() > s.getTime(); };
 
 const firmaBelgesiKaydet = async ({ db, json, file, crmStore }) => {
   const key = firmaKey(json.unvan);
@@ -84,7 +87,7 @@ const firmaBelgeleriniEkle = async ({ db, vdb, veUpload, readFile, veId, company
   for (const [tur, b] of Object.entries(d.docs || {})) {
     const T = TURLER[tur];
     if (!T || !b || !b.path) continue;
-    if (tur === 'oda' && !odaTaze(b.tarih)) { out.push(`⚠️ ${T.ad} 3 aydan eski (${dmy(b.tarih)}) — eklenmedi, güncelini atın`); continue; }
+    if (eskiBelge(tur, b.tarih)) { out.push(`⚠️ ${T.ad} ${T.ay} aydan eski (${dmy(b.tarih)}) — eklenmedi, güncelini atın`); continue; }
     try {
       const buf = await readFile(b.path);
       await veYukle({ vdb, veUpload, veId, buf, mime: b.mime || 'application/pdf', slots: T.slots, yeniAd: `${T.ad} (firma)`, not: `Firma belgelerinden otomatik (${b.tarih ? dmy(b.tarih) : 'tarihsiz'})`, dosyaAd: T.dosya });
@@ -97,13 +100,13 @@ const firmaBelgeleriniEkle = async ({ db, vdb, veUpload, readFile, veId, company
 const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) => {
   const tur = TURLER[json.belge] || TURLER.oda;
   const unvan = String(json.unvan || '').replace(/\s+/g, ' ').trim();
-  const eskiMi = json.belge === 'oda' && ymdOk(json.tarih) && (Date.now() - new Date(json.tarih + 'T12:00:00Z').getTime()) > 90 * 86400000;
-  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ' ⚠️ 3 aydan eski — konsolosluk güncel belge ister' : ''}` : ''}`;
+  const eskiMi = eskiBelge(json.belge, json.tarih);
+  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ` ⚠️ ${tur.ay} aydan eski — konsolosluk güncel belge ister` : ''}` : ''}`;
   if (!unvan) return `${head}\n\n⚠️ Firma unvanı okunamadı — yüklenmedi.`;
   // Önce firmaya kaydet (sonradan açılan başvurular buradan alır)
   let kayit = '';
   if (crmStore) {
-    try { const k = await firmaBelgesiKaydet({ db, json, file, crmStore }); if (k) kayit = `\n🗄 Firma belgelerine kaydedildi — bu firmadan yeni açılan başvurulara otomatik eklenir${eskiMi ? ' (3 aydan eski olduğu için oda belgesi eklenmez)' : ''}`; }
+    try { const k = await firmaBelgesiKaydet({ db, json, file, crmStore }); if (k) kayit = `\n🗄 Firma belgelerine kaydedildi — bu firmadan yeni açılan başvurulara otomatik eklenir${eskiMi ? ` (${tur.ay} aydan eski olduğu için yeni başvurulara eklenmez)` : ''}`; }
     catch (e) { console.error('[firma] kayıt:', e); kayit = '\n⚠️ Firma belgelerine kaydedilemedi'; }
   }
 
@@ -122,7 +125,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) =>
     if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi`); continue; }
     if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
     try {
-      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ' — 3 aydan eski!' : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi' });
+      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ` — ${tur.ay} aydan eski!` : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi' });
       lines.push(r.ok ? `✅ ${nm} — yüklendi (kontrol bekliyor)` : `⚠️ ${nm} — ${r.text.replace(/^⚠️\s*/, '')}`);
     } catch (e) { console.error('[sirket] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
   }

@@ -112,7 +112,7 @@ const firmaBelgeEkle = async (db, veId, companyName) => {
   catch (e) { console.warn('[firma] belge ekleme:', e.message); return []; }
 };
 // Vize Evrak (ayrı Firebase projesi) deposuna yükle — uygulamanın kendi yüklemeleriyle aynı yol: basvurular/<id>/<evrak>-<zaman>-<ad>
-const TURLER_OK = ['oda', 'vergi', 'imza', 'sicil'];
+const TURLER_OK = ['oda', 'sicilsuret', 'vergi', 'imza', 'sicil'];
 const veUpload = async (path, buf, mime) => {
   if (!getVizeEvrakDb()) throw new Error('vizeevrak bağlantısı yok');
   const app2 = admin.apps.find(a => a && a.name === 'vizeevrak');
@@ -524,8 +524,9 @@ iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir"
 - lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
 
-Turk sirket belgesi (Oda faaliyet belgesi / Oda kayit belgesi, Vergi levhasi, Imza sirkuleri, Ticaret sicil gazetesi — KISI degil FIRMA belgesi):
-{"type":"sirket","belge":"oda|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":""}
+Turk sirket belgesi (Oda faaliyet belgesi, Oda sicil kayit sureti, Vergi levhasi, Imza sirkuleri, Ticaret sicil gazetesi — KISI degil FIRMA belgesi):
+{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":""}
+- belge: oda = Oda faaliyet belgesi; sicilsuret = Ticaret/Sanayi Odasi SICIL KAYIT SURETI; vergi; imza (imza sirkuleri); sicil (ticaret sicil gazetesi)
 - unvan: firmanin TAM ticaret unvani Turkce harflerle aynen. tarih: belgenin duzenlenme tarihi.
 
 Fuar katilim karti / fuar bileti (Ausstellerausweis / Exhibitor / Besucher / Visitor / e-ticket; fuar adi, tarihleri, kisi ve firma adi yazar — pasaport/vize DEGILDIR):
