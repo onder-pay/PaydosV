@@ -163,4 +163,59 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file, ai, key, ge
   return `${h2}\n\n${lines.join('\n')}`;
 };
 
-module.exports = { nufusAile, turOfText, tcsOf, sahipTc, tarihOf, handleKisiBelge, isValidTc };
+// ===== 🩺 Seyahat sağlık sigortası sertifikası (PDF) =====
+// TC maskeli ("55492******") ve bir poliçede birden çok sigortalı olabilir → kişi: ad soyad (sırasız) + doğum tarihi / TC'nin ilk haneleri.
+// Vize Evrak "Schengen seyahat sağlık sigortası" satırına; seyahat tarihleri başvuruda boşsa sigorta tarihleri yazılır;
+// başvuruda seyahat tarihi varsa kapsıyor mu, Schengen için teminat en az 30.000 € mu kontrol edilir.
+const isSigorta = (text) => /seyahat saglik sigorta|travel health insurance|seyahat sigortasi/.test(normTr(text)) && /sigortali|insured/.test(normTr(text));
+const sigortaOku = (text) => {
+  const t = String(text).replace(/\s+/g, ' ');
+  const d = (g, a, y) => `${y}-${a}-${g}`;
+  const p = /(\d{2})\/(\d{2})\/(\d{4})-\d{2}:\d{2}\s*-\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})/.exec(t);
+  const kisiler = [];
+  const re = /([A-ZÇĞİÖŞÜ][A-ZÇĞİÖŞÜ'. -]{3,60}?)\s+(\d{3,8})\*{2,}\s*(\d{2})\/(\d{2})\/(\d{4})/g;
+  let m;
+  while ((m = re.exec(t))) kisiler.push({ ad: m[1].replace(/^(SOYADI\/SURNAME|SURNAME|SOYADI)\s*/, '').trim(), tcBas: m[2], dogum: d(m[3], m[4], m[5]) });
+  const tutarlar = (t.match(/\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?/g) || []).map(x => parseFloat(x.replace(/[.,](\d{3})/g, '$1').replace(',', '.'))).filter(n => n >= 1000);
+  return { bas: p ? d(p[1], p[2], p[3]) : '', bit: p ? d(p[4], p[5], p[6]) : '', schengen: /schengen/.test(normTr(t)), teminat: tutarlar.length ? Math.max(...tutarlar) : 0, kisiler };
+};
+const sirasiz = (x) => normTr(x).split(/\s+/).filter(Boolean).sort().join(' ');
+const handleSigorta = async ({ db, vdb, veUpload, text, file }) => {
+  const s0 = sigortaOku(text);
+  const head = `🩺 *Seyahat sağlık sigortası*${s0.bas ? `\n🗓 ${dmy(s0.bas)} – ${dmy(s0.bit)}${s0.schengen ? ' · Schengen' : ''}` : ''}${s0.teminat ? `\n💶 Teminat: ${s0.teminat.toLocaleString('tr-TR')} €${s0.schengen && s0.teminat < 30000 ? ' ⚠️ Schengen için en az 30.000 € olmalı' : ''}` : ''}`;
+  if (!s0.kisiler.length) return `${head}\n\n⚠️ Sigortalı kişi okunamadı — Vize Evrak'a elle yükleyin.`;
+  const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
+  const visasAll = (await db.collection('visa_applications').get()).docs.map(d => d.data());
+  const lines = [];
+  for (const k of s0.kisiler.slice(0, 10)) {
+    const ad = titleCaseTr(k.ad);
+    // Ad tutmalı; doğum tarihi ya da TC'nin ilk haneleri de tutmalı (kayıtta varsa) — aynı adlı başka müşteriye gitmesin
+    const cs = custs.filter(c => sirasiz(`${c.firstName || ''} ${c.lastName || ''}`) === sirasiz(k.ad))
+      .filter(c => (!c.birthDate || String(c.birthDate).slice(0, 10) === k.dogum) && (!c.tcKimlik || String(c.tcKimlik).startsWith(k.tcBas)));
+    if (cs.length !== 1) { lines.push(`⚠️ ${esc(ad)} — ${cs.length ? 'birden çok müşteri eşleşti' : 'CRM\'de bulunamadı (ad / doğum tarihi)'}, yüklenmedi`); continue; }
+    const c = cs[0];
+    const ids = new Set([String(c._docId), c.id != null ? String(c.id) : ''].filter(Boolean));
+    let visas = visasAll.filter(v => !closed(v) && ids.has(String(v.customerId)));
+    if (s0.schengen && visas.length > 1) { const sc = visas.filter(v => (v.categoryId || v.category || 'schengen') === 'schengen'); if (sc.length) visas = sc; }
+    if (!visas.length) { lines.push(`⚠️ ${esc(ad)} — açık vize başvurusu yok`); continue; }
+    for (const v of visas.slice(0, 3)) {
+      const nm = `${esc(ad)} · ${esc(v.visaDuration || v.country || 'vize')}`;
+      // Kapsam: başvurudaki seyahat tarihleri sigorta içinde mi
+      let kapsam = '';
+      if (s0.bas && v.travelStart && v.travelEnd) kapsam = (s0.bas <= v.travelStart && s0.bit >= v.travelEnd) ? ' ✅ seyahat tarihlerini kapsıyor' : ` ⚠️ seyahat ${dmy(v.travelStart)}–${dmy(v.travelEnd)}, sigorta kapsamıyor`;
+      else if (s0.bas && !v.travelStart) {
+        try { const snap = await db.collection('visa_applications').where('customerId', '==', v.customerId).get(); const r = snap.docs.find(x => x.data().id === v.id || x.id === String(v.id)); if (r) { await r.ref.set({ travelStart: s0.bas, travelEnd: s0.bit, updatedAt: new Date().toISOString() }, { merge: true }); kapsam = ' · seyahat tarihleri sigortadan yazıldı'; } } catch (e) { console.warn('[sigorta] tarih:', e.message); }
+      }
+      const veId = veIdOf(v.evrakLink);
+      if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi${kapsam}`); continue; }
+      if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
+      try {
+        const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: ['seyahat_sigortasi'], yeniAd: 'Seyahat sağlık sigortası (Telegram)', not: `Telegram botu — ${s0.bas ? `${dmy(s0.bas)}–${dmy(s0.bit)}` : 'sigorta'}`, dosyaAd: 'seyahat_sigortasi', kaynak: 'paydos_tur', degistir: 'hep' });
+        lines.push(r.ok ? `✅ ${nm} — Vize Evrak'a yüklendi${kapsam}` : `⚠️ ${nm} — ${r.text.replace(/^⚠️\s*/, '')}`);
+      } catch (e) { console.error('[sigorta] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
+    }
+  }
+  return `${head}\n\n${lines.join('\n')}`;
+};
+
+module.exports = { isSigorta, sigortaOku, handleSigorta, nufusAile, turOfText, tcsOf, sahipTc, tarihOf, handleKisiBelge, isValidTc };

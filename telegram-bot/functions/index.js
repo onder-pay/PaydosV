@@ -1671,6 +1671,10 @@ exports.telegramBot = functions
         if (vfs) {
           const text = await V.handleVfs({ db: cfg.db, vfs });
           await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
+        } else if (require('./kisibelge').isSigorta(ptext)) {
+          // 🩺 Seyahat sağlık sigortası sertifikası → sigortalı(lar) → Vize Evrak "seyahat sağlık sigortası" (bkz. kisibelge.js)
+          const text = await require('./kisibelge').handleSigorta({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, text: ptext, file: { buf, mime: 'application/pdf' } });
+          await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (require('./kisibelge').turOfText(ptext)) {
           // 👤 Kişisel e-Devlet belgesi (ikametgâh, SGK dökümü, nüfus kayıt) → TC ile kişi → Vize Evrak (bkz. kisibelge.js)
           const KB = require('./kisibelge');
