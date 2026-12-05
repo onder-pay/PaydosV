@@ -1664,6 +1664,11 @@ exports.telegramBot = functions
         if (vfs) {
           const text = await V.handleVfs({ db: cfg.db, vfs });
           await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+        } else if (require('./kisibelge').turOfText(ptext)) {
+          // 👤 Kişisel e-Devlet belgesi (ikametgâh, SGK dökümü, nüfus kayıt) → TC ile kişi → Vize Evrak (bkz. kisibelge.js)
+          const KB = require('./kisibelge');
+          const text = await KB.handleKisiBelge({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, text: ptext, tur: KB.turOfText(ptext), file: { buf, mime: 'application/pdf' } });
+          await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
         } else if (ptext.replace(/\s+/g, '').length < 40) {
           // Taranmış PDF (içinde metin yok — oda belgesi / sicil gazetesi tarayıcıdan): dosyanın kendisi yapay zekâya gider
           const SB = require('./sirketbelge');
