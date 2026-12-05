@@ -3521,7 +3521,13 @@ function FirmaBelgeleri({ companyName }) {
   useEffect(() => { let on = true; loadCompanyDocs().then(list => { if (on) setD(companyDocFor(list, companyName)); }); return () => { on = false; }; }, [companyName]);
   if (!d) return null; // kayıt yoksa kutu çıkmaz (belge gruba atılınca oluşur)
   const docs = Object.entries(d.docs || {}).filter(([k]) => FIRMA_BELGE_AD[k]);
-  const durum = (k, tarih) => {
+  const durum = (k, tarih, yil) => {
+    if (k === 'vergi') {
+      // Mayıs'tan itibaren geçen yılın beyanı olmalı (bot ile aynı kural, sirketbelge.js vergiBeklenenYil)
+      const n = new Date(); const bek = n.getMonth() >= 4 ? n.getFullYear() - 1 : n.getFullYear() - 2;
+      if (!yil) return { t: 'beyan yılı bilinmiyor — elle kontrol edin', c: '#f59e0b' };
+      return yil >= bek ? { t: `son beyan ${yil} · güncel`, c: '#10b981' } : { t: `son beyan ${yil} · güncel değil (${bek} gerekli)`, c: '#ef4444' };
+    }
     const ay = FIRMA_BELGE_AD[k][1];
     if (!ay) return { t: tarih ? formatDate(tarih) : '', c: '#94a3b8' };
     if (!tarih) return { t: 'tarih yok', c: '#f59e0b' };
@@ -3532,7 +3538,7 @@ function FirmaBelgeleri({ companyName }) {
   return (
     <div style={{ background: 'rgba(167,139,250,0.06)', border: '1px solid rgba(167,139,250,0.25)', borderRadius: '14px', padding: '12px 16px' }}>
       <div style={{ fontSize: '11px', color: '#a78bfa', fontWeight: '700', marginBottom: '6px' }}>🗄 FİRMA BELGELERİ · {titleCaseTr(d.unvan)}{d.odaSicilNo ? ` · Sicil ${d.odaSicilNo}` : ''}</div>
-      {docs.length ? docs.map(([k, b]) => { const st = durum(k, b.tarih); return (
+      {docs.length ? docs.map(([k, b]) => { const st = durum(k, b.tarih, b.yil); return (
         <div key={k} style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: '13px', padding: '3px 0' }}>
           <a href={b.url} target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa', minWidth: '170px' }}>📎 {FIRMA_BELGE_AD[k][0]}</a>
           <span style={{ fontSize: '12px', color: st.c }}>{st.t}</span>

@@ -32,10 +32,11 @@ const turOfText = (text) => {
 };
 
 const PROMPT = `Bu bir Turk sirket belgesi. SADECE gecerli JSON dondur:
-{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":"","odaSicilNo":""}
+{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":"","odaSicilNo":"","sonYil":0}
 - belge: oda (Oda faaliyet belgesi), sicilsuret (Ticaret/Sanayi Odasi SICIL KAYIT SURETI), vergi (vergi levhasi), imza (imza sirkuleri), sicil (ticaret sicil gazetesi)
 - unvan: firmanin TAM ticaret unvani, Turkce harflerle aynen ("TURKEY QTS ULUSLARARASI ... LİMİTED ŞİRKETİ")
-- odaSicilNo: "Oda Sicil No" (orn 34997) — Ticaret Sicil No DEGIL. tarih: belgenin duzenlenme tarihi (belgedeki "Tarih:" alani; GG.AA.YYYY → YYYY-MM-DD). vkn: vergi kimlik no varsa. Bulamadigin alani bos birak, tahmin etme.`;
+- odaSicilNo: "Oda Sicil No" (orn 34997) — Ticaret Sicil No DEGIL. tarih: belgenin duzenlenme tarihi (belgedeki "Tarih:" alani; GG.AA.YYYY → YYYY-MM-DD). vkn: vergi kimlik no varsa.
+- sonYil: YALNIZ vergi levhasinda — "YIL / BEYAN OLUNAN MATRAH" tablosundaki EN BUYUK yil (orn 2025). Bulamadigin alani bos birak, tahmin etme.`;
 
 const readFromText = async (ai, key, text) => {
   const t = await ai(key, [{ role: 'user', content: `BELGE METNI:\n${String(text).slice(0, 8000)}\n\n${PROMPT}` }], 400);
@@ -84,6 +85,10 @@ const kimlikSync = (unvan, sicil, map) => {
 };
 const sonGun = (tarih, ay) => { const x = new Date(tarih + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + ay); return x.toISOString().slice(0, 10); };
 // Belge geçerlilik süresini aşmış mı (tarih yoksa bilinmez → eski sayılmaz)
+// Vergi levhası güncel mi: yıllık beyan (kurumlar vergisi nisan sonu, gelir vergisi mart sonu) sonrası yeni levha çıkar.
+// Mayıs'tan itibaren levhada geçen yılın beyanı (Y-1) olmalı; ocak–nisan arası bir önceki (Y-2) de güncel sayılır.
+const vergiBeklenenYil = (now = new Date()) => now.getMonth() >= 4 ? now.getFullYear() - 1 : now.getFullYear() - 2;
+const vergiGuncel = (yil) => { const y = parseInt(yil, 10); return y > 2000 ? y >= vergiBeklenenYil() : null; }; // null = bilinmiyor
 const eskiBelge = (tur, tarih) => { const ay = TURLER[tur]?.ay; if (!ay || !ymdOk(tarih)) return false; const s = new Date(tarih + 'T12:00:00Z'); s.setUTCMonth(s.getUTCMonth() + ay); return Date.now() > s.getTime(); };
 
 const firmaBelgesiKaydet = async ({ db, json, file, crmStore, kim }) => {
@@ -93,7 +98,7 @@ const firmaBelgesiKaydet = async ({ db, json, file, crmStore, kim }) => {
   await db.collection('company_docs').doc(kim.key).set({
     key: kim.key, unvan, unvanNorm: unvanNorm(unvan), ...(kim.sicil ? { odaSicilNo: kim.sicil } : {}), dtoListede: kim.dto,
     ...(json.vkn ? { vkn: String(json.vkn) } : {}), updatedAt: new Date().toISOString(),
-    docs: { [json.belge]: { url, path, mime: file.mime, tarih: ymdOk(json.tarih) ? json.tarih : '', at: new Date().toISOString() } },
+    docs: { [json.belge]: { url, path, mime: file.mime, tarih: ymdOk(json.tarih) ? json.tarih : '', ...(parseInt(json.sonYil, 10) > 2000 ? { yil: parseInt(json.sonYil, 10) } : {}), at: new Date().toISOString() } },
   }, { merge: true });
   return kim.key;
 };
@@ -121,6 +126,7 @@ const firmaBelgeleriniEkle = async ({ db, vdb, veUpload, readFile, veId, company
     const T = TURLER[tur];
     if (!T || !b || !b.path) continue;
     if (eskiBelge(tur, b.tarih)) { out.push(`⚠️ ${T.ad} ${T.ay} aydan eski (${dmy(b.tarih)}) — eklenmedi, güncelini atın`); continue; }
+    if (tur === 'vergi' && vergiGuncel(b.yil) === false) { out.push(`⚠️ Vergi levhası güncel değil (son beyan ${b.yil}, ${vergiBeklenenYil()} gerekli) — eklenmedi, yenisini atın`); continue; }
     try {
       const buf = await readFile(b.path);
       await veYukle({ vdb, veUpload, veId, buf, mime: b.mime || 'application/pdf', slots: T.slots, yeniAd: `${T.ad} (firma)`, not: `Firma belgelerinden otomatik (${b.tarih ? dmy(b.tarih) : 'tarihsiz'})`, dosyaAd: T.dosya });
@@ -133,15 +139,17 @@ const firmaBelgeleriniEkle = async ({ db, vdb, veUpload, readFile, veId, company
 const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) => {
   const tur = TURLER[json.belge] || TURLER.oda;
   const unvan = String(json.unvan || '').replace(/\s+/g, ' ').trim();
-  const eskiMi = eskiBelge(json.belge, json.tarih);
-  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ` ⚠️ ${tur.ay} aydan eski — konsolosluk güncel belge ister` : tur.ay ? ` ✅ geçerli (${dmy(sonGun(json.tarih, tur.ay))} tarihine kadar)` : ''}` : tur.ay ? `\n⚠️ Belgenin tarihi okunamadı — ${tur.ay} ay kuralını elle kontrol edin` : ''}`;
+  const vg = json.belge === 'vergi' ? vergiGuncel(json.sonYil) : undefined;
+  const eskiMi = json.belge === 'vergi' ? vg === false : eskiBelge(json.belge, json.tarih);
+  const vergiSatir = json.belge !== 'vergi' ? '' : vg === null ? '\n⚠️ Levhadaki beyan yılı okunamadı — güncel mi elle kontrol edin' : vg ? `\n📅 Son beyan yılı: ${json.sonYil} ✅ güncel` : `\n📅 Son beyan yılı: ${json.sonYil} ⚠️ güncel değil — ${vergiBeklenenYil()} yılı beyanını gösteren levha gerekli (dijital.gib.gov.tr)`;
+  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ` ⚠️ ${tur.ay} aydan eski — konsolosluk güncel belge ister` : tur.ay ? ` ✅ geçerli (${dmy(sonGun(json.tarih, tur.ay))} tarihine kadar)` : ''}` : tur.ay ? `\n⚠️ Belgenin tarihi okunamadı — ${tur.ay} ay kuralını elle kontrol edin` : ''}${vergiSatir}`;
   if (!unvan) return `${head}\n\n⚠️ Firma unvanı okunamadı — yüklenmedi.`;
   const map = await dtoMap();
   const kim = kimlikSync(unvan, json.odaSicilNo, map);
   // Önce firmaya kaydet (sonradan açılan başvurular buradan alır)
   let kayit = kim.sicil ? `\n🔖 Oda sicil no: ${kim.sicil}${kim.dto ? '' : ' · DTO listesinde yok → yeni firma olarak eklendi'}` : (kim.dto ? '' : '\n🆕 DTO listesinde yok → yeni firma olarak eklendi');
   if (crmStore) {
-    try { const k = await firmaBelgesiKaydet({ db, json, file, crmStore, kim }); if (k) kayit += `\n🗄 Firma belgelerine kaydedildi — bu firmadan yeni açılan başvurulara otomatik eklenir${eskiMi ? ` (${tur.ay} aydan eski olduğu için yeni başvurulara eklenmez)` : ''}`; }
+    try { const k = await firmaBelgesiKaydet({ db, json, file, crmStore, kim }); if (k) kayit += `\n🗄 Firma belgelerine kaydedildi — bu firmadan yeni açılan başvurulara otomatik eklenir${eskiMi ? ' (güncel olmadığı için yeni başvurulara eklenmez)' : ''}`; }
     catch (e) { console.error('[firma] kayıt:', e); kayit += '\n⚠️ Firma belgelerine kaydedilemedi'; }
   }
 
@@ -161,7 +169,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) =>
     if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi`); continue; }
     if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
     try {
-      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ` — ${tur.ay} aydan eski!` : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi' });
+      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ' — güncel değil!' : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi' });
       lines.push(r.ok ? `✅ ${nm} — yüklendi (kontrol bekliyor)` : `⚠️ ${nm} — ${r.text.replace(/^⚠️\s*/, '')}`);
     } catch (e) { console.error('[sirket] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
   }
@@ -169,4 +177,4 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) =>
   return `${head}${kayit}\n\n📤 Firmadaki açık başvurular (${visas.length}):\n${lines.join('\n')}`;
 };
 
-module.exports = { turOfText, readFromText, handleSirketBelge, firmaUyar, firmaKey, firmaBelgeleriniEkle, setDtoLoader, unvanNorm, PROMPT };
+module.exports = { vergiBeklenenYil, turOfText, readFromText, handleSirketBelge, firmaUyar, firmaKey, firmaBelgeleriniEkle, setDtoLoader, unvanNorm, PROMPT };

@@ -525,8 +525,9 @@ iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir"
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
 
 Turk sirket belgesi (Oda faaliyet belgesi, Oda sicil kayit sureti, Vergi levhasi, Imza sirkuleri, Ticaret sicil gazetesi — KISI degil FIRMA belgesi):
-{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":"","odaSicilNo":""}
+{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":"","odaSicilNo":"","sonYil":0}
 - odaSicilNo: "Oda Sicil No" (orn 34997), Ticaret Sicil No DEGIL
+- sonYil: YALNIZ vergi levhasinda — "YIL / BEYAN OLUNAN MATRAH" tablosundaki EN BUYUK yil (orn 2025)
 - belge: oda = Oda faaliyet belgesi; sicilsuret = Ticaret/Sanayi Odasi SICIL KAYIT SURETI; vergi; imza (imza sirkuleri); sicil (ticaret sicil gazetesi)
 - unvan: firmanin TAM ticaret unvani Turkce harflerle aynen. tarih: belgenin duzenlenme tarihi.
 
