@@ -1671,6 +1671,12 @@ exports.telegramBot = functions
         if (vfs) {
           const text = await V.handleVfs({ db: cfg.db, vfs });
           await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
+        } else if (require('./ucakrez').isUcak(ptext)) {
+          // ✈️ Uçuş rezervasyonu → yolcu(lar) → Vize Evrak; otel ve sigortayla tarih karşılaştırması (bkz. ucakrez.js, seyahatdosya.js)
+          const U = require('./ucakrez');
+          const json = await U.readFromText(ai, K, ptext);
+          const text = json ? await U.handleUcak({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, json, file: { buf, mime: 'application/pdf' } }) : '';
+          if (text) await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (require('./kisibelge').isSigorta(ptext)) {
           // 🩺 Seyahat sağlık sigortası sertifikası → sigortalı(lar) → Vize Evrak "seyahat sağlık sigortası" (bkz. kisibelge.js)
           const text = await require('./kisibelge').handleSigorta({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, text: ptext, file: { buf, mime: 'application/pdf' } });
@@ -1680,6 +1686,12 @@ exports.telegramBot = functions
           const KB = require('./kisibelge');
           const text = await KB.handleKisiBelge({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, text: ptext, tur: KB.turOfText(ptext), file: { buf, mime: 'application/pdf' }, ai, key: K, genId, placeTr });
           await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
+        } else if (require('./otelrez').isOtel(ptext) && !F.looksLikeFuar(ptext)) {
+          // 🏨 Otel rezervasyonu → misafir(ler) → Vize Evrak; ücretsiz iptal son günü; uçuş/sigortayla tarih karşılaştırması
+          const O = require('./otelrez');
+          const json = await O.readFromText(ai, K, ptext);
+          const text = json ? await O.handleOtel({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, json, file: { buf, mime: 'application/pdf' } }) : '';
+          if (text) await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (ptext.replace(/\s+/g, '').length < 40) {
           // Taranmış PDF (içinde metin yok — oda belgesi / sicil gazetesi tarayıcıdan): dosyanın kendisi yapay zekâya gider
           const SB = require('./sirketbelge');

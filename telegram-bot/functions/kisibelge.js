@@ -185,7 +185,7 @@ const handleSigorta = async ({ db, vdb, veUpload, text, file }) => {
   const head = `🩺 *Seyahat sağlık sigortası*${s0.bas ? `\n🗓 ${dmy(s0.bas)} – ${dmy(s0.bit)}${s0.schengen ? ' · Schengen' : ''}` : ''}${s0.teminat ? `\n💶 Teminat: ${s0.teminat.toLocaleString('tr-TR')} €${s0.schengen && s0.teminat < 30000 ? ' ⚠️ Schengen için en az 30.000 € olmalı' : ''}` : ''}`;
   if (!s0.kisiler.length) return `${head}\n\n⚠️ Sigortalı kişi okunamadı — Vize Evrak'a elle yükleyin.`;
   const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
-  const visasAll = (await db.collection('visa_applications').get()).docs.map(d => d.data());
+  const visasAll = (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
   const lines = [];
   for (const k of s0.kisiler.slice(0, 10)) {
     const ad = titleCaseTr(k.ad);
@@ -200,12 +200,9 @@ const handleSigorta = async ({ db, vdb, veUpload, text, file }) => {
     if (!visas.length) { lines.push(`⚠️ ${esc(ad)} — açık vize başvurusu yok`); continue; }
     for (const v of visas.slice(0, 3)) {
       const nm = `${esc(ad)} · ${esc(v.visaDuration || v.country || 'vize')}`;
-      // Kapsam: başvurudaki seyahat tarihleri sigorta içinde mi
-      let kapsam = '';
-      if (s0.bas && v.travelStart && v.travelEnd) kapsam = (s0.bas <= v.travelStart && s0.bit >= v.travelEnd) ? ' ✅ seyahat tarihlerini kapsıyor' : ` ⚠️ seyahat ${dmy(v.travelStart)}–${dmy(v.travelEnd)}, sigorta kapsamıyor`;
-      else if (s0.bas && !v.travelStart) {
-        try { const snap = await db.collection('visa_applications').where('customerId', '==', v.customerId).get(); const r = snap.docs.find(x => x.data().id === v.id || x.id === String(v.id)); if (r) { await r.ref.set({ travelStart: s0.bas, travelEnd: s0.bit, updatedAt: new Date().toISOString() }, { merge: true }); kapsam = ' · seyahat tarihleri sigortadan yazıldı'; } } catch (e) { console.warn('[sigorta] tarih:', e.message); }
-      }
+      // Seyahat dosyası: sigorta tarihleri uçuş ve oteli kapsıyor mu (seyahatdosya.js)
+      const dosya = await require('./seyahatdosya').isleVeKontrol({ v, ref: v._ref, tur: 'sigorta', r: { bas: s0.bas, bit: s0.bit } });
+      const kapsam = dosya.length ? `\n   ${dosya.join('\n   ')}` : '';
       const veId = veIdOf(v.evrakLink);
       if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi${kapsam}`); continue; }
       if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
