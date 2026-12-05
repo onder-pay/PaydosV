@@ -34,6 +34,17 @@ const isValidTc = (tc) => {
 };
 // Metindeki geçerli TC'ler (SGK dökümünde sicil no'lar da var — yalnız TC algoritmasına uyanlar)
 const tcsOf = (text) => [...new Set((String(text).match(/(?<!\d)[1-9]\d{10}(?!\d)/g) || []).filter(isValidTc))];
+// Belgenin SAHİBİ: nüfus kayıt örneğinde bütün ailenin TC'si var (anne, baba, eş, çocuk) — yanlış kişiye gitmesin.
+// e-Devlet ibaresi "… 422xxxxx152 T.C. KİMLİK NUMARALI KİŞİNİN TALEBİ DOĞRULTUSUNDA…" ya da tabloda "Kendisi 422…"
+const sahipTc = (text) => {
+  const t = normTr(String(text).replace(/\s+/g, ' '));
+  const a = /(\d{11}) t\.? ?c\.? kimlik numarali kisinin talebi/.exec(t);
+  if (a && isValidTc(a[1])) return a[1];
+  const b = /kendisi ?(\d{11})/.exec(t);
+  if (b && isValidTc(b[1])) return b[1];
+  const all = tcsOf(text);
+  return all.length === 1 ? all[0] : ''; // tek TC varsa o; birden çoksa ve sahip bulunamadıysa tahmin edilmez
+};
 const ymd = (dmyStr) => { const m = /(\d{2})\.(\d{2})\.(\d{4})/.exec(dmyStr || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
 // Belgenin alındığı gün: "… 01.12.2026 TARİHİNDE ALINMIŞ" (ikametgâh) ya da ilk tarih (SGK yazısının tarihi)
 const tarihOf = (text) => {
@@ -49,8 +60,9 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file }) => {
   const T = TURLER[tur];
   const tarih = tarihOf(text);
   const head = `👤 *${T.ad}*${tarih ? `\n📅 Alındığı gün: ${dmy(tarih)}` : ''}`;
-  const tcs = tcsOf(text);
-  if (!tcs.length) return `${head}\n\n⚠️ Belgede T.C. kimlik no okunamadı — Vize Evrak'a elle yükleyin.`;
+  const sahip = sahipTc(text);
+  const tcs = sahip ? [sahip] : [];
+  if (!tcs.length) return `${head}\n\n⚠️ Belgenin sahibinin T.C. kimlik no'su okunamadı${tcsOf(text).length > 1 ? ' (belgede birden çok kişi var)' : ''} — Vize Evrak'a elle yükleyin.`;
   const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
   const cs = custs.filter(c => tcs.includes(String(c.tcKimlik || '').trim()));
   const tcGizli = (t) => `${t.slice(0, 3)}*****${t.slice(8)}`;
@@ -82,4 +94,4 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file }) => {
   return `${h2}\n\n${lines.join('\n')}`;
 };
 
-module.exports = { turOfText, tcsOf, tarihOf, handleKisiBelge, isValidTc };
+module.exports = { turOfText, tcsOf, sahipTc, tarihOf, handleKisiBelge, isValidTc };
