@@ -35,7 +35,7 @@ const PROMPT = `Bu bir Turk sirket belgesi. SADECE gecerli JSON dondur:
 {"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":""}
 - belge: oda (Oda faaliyet belgesi), sicilsuret (Ticaret/Sanayi Odasi SICIL KAYIT SURETI), vergi (vergi levhasi), imza (imza sirkuleri), sicil (ticaret sicil gazetesi)
 - unvan: firmanin TAM ticaret unvani, Turkce harflerle aynen ("TURKEY QTS ULUSLARARASI ... LİMİTED ŞİRKETİ")
-- tarih: belgenin duzenlenme tarihi. vkn: vergi kimlik no varsa. Bulamadigin alani bos birak, tahmin etme.`;
+- tarih: belgenin duzenlenme tarihi (belgedeki "Tarih:" alani; GG.AA.YYYY → YYYY-MM-DD). vkn: vergi kimlik no varsa. Bulamadigin alani bos birak, tahmin etme.`;
 
 const readFromText = async (ai, key, text) => {
   const t = await ai(key, [{ role: 'user', content: `BELGE METNI:\n${String(text).slice(0, 8000)}\n\n${PROMPT}` }], 400);
@@ -60,6 +60,7 @@ const firmaUyar = (unvan, firma) => {
 // o firmadan sonradan açılan Vize Evrak başvurularına oradan otomatik eklenir (firmaBelgeleriniEkle).
 // Anahtar: unvanın ayırt edici ilk iki kelimesi ("TURKEY QTS ULUSLARARASI…" ve "Turkey QTS" → turkey_qts)
 const firmaKey = (unvan) => sigWords(unvan).slice(0, 2).join('_').replace(/[^a-z0-9_]/g, '').slice(0, 80);
+const sonGun = (tarih, ay) => { const x = new Date(tarih + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + ay); return x.toISOString().slice(0, 10); };
 // Belge geçerlilik süresini aşmış mı (tarih yoksa bilinmez → eski sayılmaz)
 const eskiBelge = (tur, tarih) => { const ay = TURLER[tur]?.ay; if (!ay || !ymdOk(tarih)) return false; const s = new Date(tarih + 'T12:00:00Z'); s.setUTCMonth(s.getUTCMonth() + ay); return Date.now() > s.getTime(); };
 
@@ -101,7 +102,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) =>
   const tur = TURLER[json.belge] || TURLER.oda;
   const unvan = String(json.unvan || '').replace(/\s+/g, ' ').trim();
   const eskiMi = eskiBelge(json.belge, json.tarih);
-  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ` ⚠️ ${tur.ay} aydan eski — konsolosluk güncel belge ister` : ''}` : ''}`;
+  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ` ⚠️ ${tur.ay} aydan eski — konsolosluk güncel belge ister` : tur.ay ? ` ✅ geçerli (${dmy(sonGun(json.tarih, tur.ay))} tarihine kadar)` : ''}` : tur.ay ? `\n⚠️ Belgenin tarihi okunamadı — ${tur.ay} ay kuralını elle kontrol edin` : ''}`;
   if (!unvan) return `${head}\n\n⚠️ Firma unvanı okunamadı — yüklenmedi.`;
   // Önce firmaya kaydet (sonradan açılan başvurular buradan alır)
   let kayit = '';
