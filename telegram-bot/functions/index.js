@@ -531,6 +531,14 @@ iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir"
 - lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
 
+Ucus rezervasyonu / e-bilet ekran goruntusu (PNR / booking ref, kalkis-varis, havayolu, yolcu adlari):
+{"type":"ucak","pnr":"","yolcular":[""],"gidis":"YYYY-MM-DD","donus":"YYYY-MM-DD","rota":"","varisSehri":"","ulke":""}
+- yolcular AD SOYAD (Mr/Mrs atla). donus: donus ucusunun tarihi (tek yon ise bos). ulke Turkce.
+
+Otel rezervasyonu ekran goruntusu (Booking, Hotels.com, otel teyidi: otel adi, giris-cikis, misafir):
+{"type":"otel","otel":"","sehir":"","ulke":"","giris":"YYYY-MM-DD","cikis":"YYYY-MM-DD","misafirler":[""],"cocukSayisi":0,"rezNo":"","iptalSon":"YYYY-MM-DD"}
+- misafirler: tire ile birlesik adlari ayir ("RAŞİT-AYNUR ŞAMA" → "RAŞİT ŞAMA","AYNUR ŞAMA"). cocukSayisi: adi yazilmayan cocuk sayisi. iptalSon: ucretsiz iptal son gun.
+
 Turk sirket belgesi (Oda faaliyet belgesi, Oda sicil kayit sureti, Vergi levhasi, Imza sirkuleri, Ticaret sicil gazetesi — KISI degil FIRMA belgesi):
 {"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":"","odaSicilNo":"","sonYil":0}
 - odaSicilNo: "Oda Sicil No" (orn 34997), Ticaret Sicil No DEGIL
@@ -609,7 +617,7 @@ GG-AA-YYYY -> direkt kullan
   if (!m) return { dtype: null, json: null };
   try {
     const json = JSON.parse(m[0]);
-    const dtype = json.type === 'sirket' ? 'sirket' : json.type === 'fuar' ? 'fuar' : json.type === 'ret' ? 'ret' : json.type === 'idatafis' ? 'idatafis' : json.type === 'residence' ? 'residence' : json.type === 'idcard' ? 'idcard' : json.type === 'passport' ? 'passport' : json.type === 'schengen' ? 'schengen' : json.type === 'usa' ? 'usa' : (json.passportNo ? 'passport' : json.visaNumber ? 'schengen' : json.endDate ? 'usa' : null);
+    const dtype = json.type === 'ucak' ? 'ucak' : json.type === 'otel' ? 'otel' : json.type === 'sirket' ? 'sirket' : json.type === 'fuar' ? 'fuar' : json.type === 'ret' ? 'ret' : json.type === 'idatafis' ? 'idatafis' : json.type === 'residence' ? 'residence' : json.type === 'idcard' ? 'idcard' : json.type === 'passport' ? 'passport' : json.type === 'schengen' ? 'schengen' : json.type === 'usa' ? 'usa' : (json.passportNo ? 'passport' : json.visaNumber ? 'schengen' : json.endDate ? 'usa' : null);
     // MRZ doğrulaması: bitiş tarihi (kontrol basamağı tutuyorsa) ve yabancı pasaportta ad/soyad/uyruk/numara
     if (dtype === 'passport') { const fx = applyMrz(json); if (fx.length) console.log('MRZ düzeltme:', fx.join(' | ')); } else { delete json.mrz1; delete json.mrz2; }
     console.log('Detected:', dtype, 'Name:', json.firstName, json.lastName);
@@ -1760,7 +1768,17 @@ exports.telegramBot = functions
     // Tanı + Oku (tek adımda)
     const { dtype, json } = await detectType(K, b64);
     if (!dtype || !json) {
-      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text: lastAiError ? ('❌ Okunamadı.\nSebep: ' + lastAiError) : '❌ Tanınamadı. Pasaport, kimlik kartı, oturma izni veya vize yükleyin.' });
+      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text: lastAiError ? ('❌ Okunamadı.\nSebep: ' + lastAiError) : '❌ Tanınamadı. Pasaport, kimlik, vize, oturma izni, iDATA fişi, ret mektubu, fuar bileti, uçak/otel rezervasyonu ya da şirket belgesi gönderin.' });
+      return res.status(200).send('OK');
+    }
+
+    // ✈️ / 🏨 Uçuş ya da otel rezervasyonu ekran görüntüsü — PDF'teki gibi işlenir (bkz. ucakrez.js, otelrez.js)
+    if (dtype === 'ucak' || dtype === 'otel') {
+      const file = { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' };
+      const text = dtype === 'ucak'
+        ? await require('./ucakrez').handleUcak({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, json, file })
+        : await require('./otelrez').handleOtel({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, json, file });
+      await tgMd(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text: text || `ℹ️ ${dtype === 'ucak' ? 'Uçuş' : 'Otel'} belgesi tanındı ama kişi adı okunamadı — elle yükleyin.` });
       return res.status(200).send('OK');
     }
 
