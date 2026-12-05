@@ -1703,10 +1703,13 @@ exports.telegramBot = functions
         } else if (ptext.replace(/\s+/g, '').length < 40) {
           // Taranmış PDF (içinde metin yok — oda belgesi / sicil gazetesi tarayıcıdan): dosyanın kendisi yapay zekâya gider
           const SB = require('./sirketbelge');
+          // Toplu iDATA fişi taraması uzun sürebilir — önce "okunuyor" (sonra aynı mesaj güncellenir)
+          const ack = await tg(T, 'sendMessage', { chat_id: msg.chat.id, text: '🤖 Taranmış PDF okunuyor…', reply_to_message_id: msg.message_id });
+          const ackId = ack?.result?.message_id;
           const t = await ai(K, [{ role: 'user', content: [
             { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
-            { type: 'text', text: `Bu PDF bir sirket belgesi mi, fuar karti/bileti mi? Ikisi de degilse SADECE {"type":"none"} yaz.\n\nSIRKET BELGESI ISE:\n${SB.PROMPT}\n\nFUAR KARTI / BILETI ISE:\n${F.PROMPT}` },
-          ] }], 600);
+            { type: 'text', text: `Bu PDF ne? Sirket belgesi, fuar karti/bileti ya da iDATA teslim fisleri (tek ya da bir sayfada birden cok). Hicbiri degilse SADECE {"type":"none"} yaz.\n\nSIRKET BELGESI ISE:\n${SB.PROMPT}\n\nFUAR KARTI / BILETI ISE:\n${F.PROMPT}\n\niDATA TESLIM FISLERI ISE ("Pasaportunuz bu fiş ile teslim edilecektir", "BAŞVURU TAKİP NO") — BUTUN sayfalardaki HER fisi yaz:\n{"type":"idatafisler","fisler":[{"takipNo":"","firstName":"","lastName":"","passportNo":"","basvuruTarihi":"YYYY-MM-DD","seyahatTarihi":"YYYY-MM-DD","birthDate":"YYYY-MM-DD"}]}\n- takipNo: "BAŞVURU TAKİP NO" yanindaki kod AYNEN (S4103310). lastName "SOYADI", firstName "ADI", passportNo "PASAPORT NO". Tarihler GG/AA/YYYY (ONCE GUN sonra AY) → YYYY-MM-DD. Ucret satirlarini yazma.` },
+          ] }], 8000);
           let j = null; try { const m = String(t || '').replace(/```json|```/g, '').match(/\{[\s\S]*\}/); j = m ? JSON.parse(m[0]) : null; } catch { j = null; }
           let text = '';
           if (j && j.type === 'sirket' && j.unvan) {
@@ -1714,8 +1717,36 @@ exports.telegramBot = functions
             text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, veUpload, crmStore: storeFileP });
           } else if (j && j.type === 'fuar') {
             text = await F.handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, crmUpload: storeFile, veUpload });
+          } else if (j && j.type === 'idatafisler' && Array.isArray(j.fisler) && j.fisler.length) {
+            // 🧾 Toplu iDATA fişi: her fiş tek fiş fotoğrafı gibi işlenir (idatafis.js); fiş görüntüsü olarak bu PDF saklanır (bir kez yüklenir)
+            let url = '';
+            try { url = await storeFile(buf, 'application/pdf', 'idatafis_toplu'); } catch (e) { console.warn('[fis toplu] yükleme:', e.message); }
+            const IF = require('./idatafis');
+            const cache = {
+              custs: (await cfg.db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id })),
+              visas: (await cfg.db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref })),
+            };
+            const sat = [];
+            for (const f of j.fisler.slice(0, 40)) {
+              try {
+                const r = await IF.handleIdataFis({ db: cfg.db, json: f, b64: '', toStorage: async () => url, cache });
+                const ad = titleCaseTr(`${f.firstName || ''} ${f.lastName || ''}`.trim()) || '?';
+                const sonuc = r.split('\n').find(l => /^(✅|⚠️)/.test(l)) || '';
+                const yakin = /Ad birebir değil/.test(r) ? ' 🔎 ad birebir değil, kontrol edin' : '';
+                const geldi = /teslim alabilirsiniz/.test(r) ? ' 🛂 pasaport gelmiş' : '';
+                sat.push(sonuc.startsWith('✅') ? `✅ ${String(f.takipNo || '').toUpperCase()} · ${sonuc.replace(/^✅\s*/, '').replace(/ başvurusuna işlendi/, '')}${yakin}${geldi}` : `⚠️ ${String(f.takipNo || '?').toUpperCase()} · ${ad} — ${sonuc.replace(/^⚠️\s*/, '').replace(/ — kaydedilmedi\..*$/, '')}`);
+              } catch (e) { sat.push(`⚠️ ${f.takipNo || '?'} — hata: ${String(e.message || e).slice(0, 60)}`); }
+            }
+            const ok = sat.filter(x => x.startsWith('✅')).length;
+            text = `🧾 *Toplu iDATA fişi* — ${j.fisler.length} fiş okundu · ${ok} başvuruya işlendi${ok < j.fisler.length ? ` · ${j.fisler.length - ok} elle girilecek` : ''}\n\n${sat.join('\n')}`;
           }
-          if (text) await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
+          if (ackId) {
+            if (text) {
+              const parts = require('./gelenmail').splitMsg ? require('./gelenmail').splitMsg(text) : [text];
+              await tgMd(T, 'editMessageText', { chat_id: msg.chat.id, message_id: ackId, text: parts[0] });
+              for (const p of parts.slice(1)) await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text: p });
+            } else await tg(T, 'deleteMessage', { chat_id: msg.chat.id, message_id: ackId });
+          } else if (text) await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (require('./sirketbelge').turOfText(ptext)) {
           // 🏢 Şirket belgesi PDF'i (oda faaliyet, vergi levhası…) → firmadaki açık başvuruların Vize Evrak'ına (bkz. sirketbelge.js)
           const SB = require('./sirketbelge');

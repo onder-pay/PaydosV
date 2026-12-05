@@ -27,21 +27,22 @@ const normalizeFis = (json) => {
   return { ...json, takipNo: takip, passportNo: String(json.passportNo || '').toUpperCase().replace(/\s+/g, ''), basvuruTarihi: fixSwap(json.basvuruTarihi) };
 };
 
-const handleIdataFis = async ({ db, json, b64, toStorage }) => {
+// cache: toplu fişte müşteri/başvuru listeleri bir kez okunur ({ custs, visas }) — her fişte baştan okumak süre sınırını aşıyordu
+const handleIdataFis = async ({ db, json, b64, toStorage, cache }) => {
   const j = normalizeFis(json);
   const kim = titleCaseTr(`${j.firstName || ''} ${j.lastName || ''}`.trim()) || '—';
   const head = `🧾 *iDATA teslim fişi*\n👤 ${kim}${j.passportNo ? ` · 📘 ${j.passportNo}` : ''}\n🔢 Takip no: *${j.takipNo || '?'}*${ymdOk(j.basvuruTarihi) ? `\n📅 Başvuru: ${dmy(j.basvuruTarihi)}` : ''}${ymdOk(j.seyahatTarihi) ? ` · Seyahat: ${dmy(j.seyahatTarihi)}` : ''}`;
   if (!/^[A-Z]?\d{5,10}$/.test(j.takipNo)) return `${head}\n\n⚠️ Başvuru takip numarası okunamadı — kaydedilmedi. Fişi düz ve net çekip tekrar gönderin.`;
 
   // 1) Müşteri
-  const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
+  const custs = cache?.custs || (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
   let cs = j.passportNo ? custs.filter(c => parseArr(c.passports).some(p => String(p.passportNo || '').toUpperCase() === j.passportNo)) : [];
   if (!cs.length && j.firstName && j.lastName) cs = custs.filter(c => nameKey(full(c)) === nameKey(`${j.firstName} ${j.lastName}`));
   const ids = new Set(cs.flatMap(c => [String(c._docId), c.id != null ? String(c.id) : '']).filter(Boolean));
 
   let benzer = [];
   // 2) Açık başvuru (müşteri bağlantısı; müşteri yoksa başvurudaki ad)
-  const visas = (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
+  const visas = cache?.visas || (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
   const sameTakip = visas.filter(v => v.takipNo && String(v.takipNo).replace(/\D/g, '') === j.takipNo.replace(/\D/g, ''));
   let cand = sameTakip.length === 1 ? sameTakip
     : visas.filter(v => !closed(v) && (ids.size ? ids.has(String(v.customerId)) : nameKey(v.customerName) === nameKey(`${j.firstName} ${j.lastName}`)));
@@ -97,6 +98,7 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
   const redMi = /(^|\s)red/.test(normTr(v.status));
   if (redMi) { patch.retBelgeUrl = url; if (!v.resultAt) patch.resultAt = patch.idataFisAt; }
   await v._ref.set(patch, { merge: true });
+  if (cache) Object.assign(v, patch); // aynı toplu PDF'te sonraki fişler güncel veriyi görsün
   // Başlıkta CRM'deki yazım (ad-soyad sırası ve Türkçe harf doğru)
   return `${head.replace(`👤 ${kim}`, `👤 ${titleCaseTr(v.customerName || kim)}`)}\n\n${yakin ? `🔎 Ad birebir değil: fişte "${kim}", CRM'de "${titleCaseTr(v.customerName || '')}" — doğru kişi mi kontrol edin\n` : ''}✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 ${redMi ? 'Görüntü ret mektubu olarak da saklandı' : 'Fiş görüntüsü saklandı'}${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
 };
