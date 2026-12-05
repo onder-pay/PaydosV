@@ -157,7 +157,7 @@ const VE_TICARI = {
     basvuru_sahibi: [
       { id: "pasaport", ad: "Pasaport aslı + eski pasaport ve işlenmiş sayfaların fotokopisi", not: "Kadınların pasaportunda güncel soy isim zorunlu." },
       { id: "biyometrik_foto", ad: "2 adet biyometrik fotoğraf (son 6 ay, 3,5x4,5 cm, beyaz fon)" },
-      { id: "davetiye_fuar", ad: "Ticari davetiye (antetli, kaşeli, imzalı) VEYA fuar giriş bileti/davetiyesi VEYA fuar katılım sözleşmesi", not: "3 seçenekten biri mutlaka olmalı. Davette firmanın HRB faaliyet belgesi de yer almalı." },
+      { id: "davetiye_fuar", ad: "Ticari davetiye (antetli, kaşeli, imzalı) VEYA fuar giriş bileti/davetiyesi VEYA fuar katılım sözleşmesi", not: "3 seçenekten biri mutlaka olmalı. Davette firmanın HRB faaliyet belgesi de yer almalı. Fuar giriş bileti ekstra ücretlidir — kendiniz alırsanız buraya yükleyin, yoksa Paydos Tur temin eder." },
       { id: "imza_sirkuleri", ad: "İmza sirküleri fotokopisi" },
       { id: "oda_kaydi", ad: "Oda kaydı faaliyet belgesi (son 3 ay veya güncel)" },
       { id: "vergi_levhasi", ad: "Vergi levhası (güncel) fotokopisi" },
@@ -174,7 +174,6 @@ const VE_TICARI = {
     ],
     paydos_tur: [
       { id: "seyahat_sigortasi", ad: "Schengen seyahat sağlık sigortası" },
-      { id: "fuar_bileti_ek", ad: "Fuar barkodlu giriş bileti (davetiye yoksa)", not: "Fuar bileti ekstra ücretlidir." },
       { id: "ucak_rezervasyon", ad: "Uçak rezervasyon çıktısı" },
       { id: "otel_rezervasyon", ad: "Otel rezervasyon çıktısı", not: "Aile katılıyorsa veya davetiye yoksa gerekli." },
     ],
@@ -183,7 +182,7 @@ const VE_TICARI = {
     basvuru_sahibi: [
       { id: "pasaport", ad: "Pasaport aslı + eski pasaport ve işlenmiş sayfaların fotokopisi", not: "Kadınların pasaportunda güncel soy isim zorunlu." },
       { id: "biyometrik_foto", ad: "2 adet biyometrik fotoğraf (son 6 ay, 3,5x4,5 cm, beyaz fon)" },
-      { id: "davetiye_fuar", ad: "Ticari davetiye (antetli, kaşeli, imzalı) VEYA fuar katılım sözleşmesi/bileti" },
+      { id: "davetiye_fuar", ad: "Ticari davetiye (antetli, kaşeli, imzalı) VEYA fuar katılım sözleşmesi/bileti", not: "Fuar giriş bileti ekstra ücretlidir — kendiniz alırsanız buraya yükleyin, yoksa Paydos Tur temin eder." },
       { id: "imza_sirkuleri", ad: "İşvereni firmanın imza sirküleri fotokopisi" },
       { id: "oda_kaydi", ad: "İşvereni firmanın oda kaydı faaliyet belgesi (son 3 ay/güncel)" },
       { id: "vergi_levhasi", ad: "İşvereni firmanın vergi levhası fotokopisi" },
@@ -202,7 +201,6 @@ const VE_TICARI = {
     ],
     paydos_tur: [
       { id: "seyahat_sigortasi", ad: "Schengen seyahat sağlık sigortası" },
-      { id: "fuar_bileti_ek", ad: "Fuar barkodlu giriş bileti (davetiye yoksa)" },
       { id: "ucak_rezervasyon", ad: "Uçak rezervasyon çıktısı" },
       { id: "otel_rezervasyon", ad: "Otel rezervasyon çıktısı", not: "Aile katılıyorsa veya davetiye yoksa gerekli." },
     ],

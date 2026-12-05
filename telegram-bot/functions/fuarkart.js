@@ -121,10 +121,10 @@ const handleFuarKart = async ({ db, vdb, json, file, crmUpload, veUpload }) => {
   if (!veId) lines.push('⚠️ Bu başvurunun Vize Evrak linki yok — kart Vize Evrak\'a yüklenemedi (CRM\'den link oluşturup kartı tekrar atın)');
   else if (!vdb) lines.push('⚠️ Vize Evrak bağlantısı yok — kart yalnız CRM\'e kaydedildi');
   else {
-    // Ziyaretçi bileti → "Fuar barkodlu giriş bileti" satırı; katılımcı (exhibitor) kartı → "davetiye / fuar katılım" satırı
+    // Bilet de katılımcı kartı da tek satıra: "Ticari davetiye VEYA fuar giriş bileti VEYA fuar katılım sözleşmesi"
     const ziyaretci = /visitor|ticket|besucher/.test(normTr(json.kartTuru || ''));
     const etiket = ziyaretci ? 'Fuar giriş bileti' : 'Fuar katılım kartı';
-    try { lines.push((await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, fuarAdi: fuar, slots: ziyaretci ? ['fuar_bileti_ek', 'davetiye_fuar'] : SLOTLAR, yeniAd: `${etiket}${fuar ? ` (${fuar})` : ''}`, not: `Telegram botu: ${etiket.toLocaleLowerCase('tr-TR')}`, dosyaAd: ziyaretci ? 'fuar_bileti' : 'fuar_karti' })).text); }
+    try { lines.push((await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, fuarAdi: fuar, slots: SLOTLAR /* tek yükleme yeri: davetiye/bilet/katılım satırı; o doluysa eski başvurulardaki 'fuar bileti' satırı */, yeniAd: `${etiket}${fuar ? ` (${fuar})` : ''}`, not: `Telegram botu: ${etiket.toLocaleLowerCase('tr-TR')}`, dosyaAd: ziyaretci ? 'fuar_bileti' : 'fuar_karti' })).text); }
     catch (e) { console.error('[fuar] Vize Evrak:', e); lines.push(`⚠️ Vize Evrak'a yüklenemedi: ${esc(String(e.message || e).slice(0, 100))}`); }
   }
   return `${headFor(v.customerName || ad)}\n\n${lines.join('\n')}`;
