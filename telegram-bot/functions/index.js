@@ -95,6 +95,33 @@ const getVizeEvrakDb = () => {
   } catch (e) { console.error('[VİZEEVRAK] bağlantı hatası:', e.message); return null; }
 };
 
+// Herhangi bir dosyayı (PDF / görsel) CRM deposuna yükle → { url, path }
+const storeFileP = async (buf, mime, name) => {
+  const bucket = admin.storage().bucket();
+  const ext = /pdf/.test(mime) ? 'pdf' : 'jpg';
+  const path = `documents/telegram/${name}_${Date.now()}_${genId().slice(0, 8)}.${ext}`;
+  const token = genId();
+  await bucket.file(path).save(buf, { contentType: mime, metadata: { metadata: { firebaseStorageDownloadTokens: token } } });
+  return { url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, path };
+};
+const storeFile = async (buf, mime, name) => (await storeFileP(buf, mime, name)).url;
+const readCrmFile = async (path) => (await admin.storage().bucket().file(path).download())[0];
+// Yeni Vize Evrak başvurusu → müşterinin firmasının kayıtlı belgeleri (oda faaliyet, vergi levhası…) eklenir (bkz. sirketbelge.js)
+const firmaBelgeEkle = async (db, veId, companyName) => {
+  try { return await require('./sirketbelge').firmaBelgeleriniEkle({ db, vdb: getVizeEvrakDb(), veUpload, readFile: readCrmFile, veId, companyName }); }
+  catch (e) { console.warn('[firma] belge ekleme:', e.message); return []; }
+};
+// Vize Evrak (ayrı Firebase projesi) deposuna yükle — uygulamanın kendi yüklemeleriyle aynı yol: basvurular/<id>/<evrak>-<zaman>-<ad>
+const TURLER_OK = ['oda', 'sicilsuret', 'vergi', 'imza', 'sicil'];
+const veUpload = async (path, buf, mime) => {
+  if (!getVizeEvrakDb()) throw new Error('vizeevrak bağlantısı yok');
+  const app2 = admin.apps.find(a => a && a.name === 'vizeevrak');
+  const bucket = app2.storage().bucket('vize-evrak-f472b.firebasestorage.app');
+  const token = genId();
+  await bucket.file(path).save(buf, { contentType: mime, metadata: { metadata: { firebaseStorageDownloadTokens: token } } });
+  return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+};
+
 const VE_SABIT_FORMLAR = [
   { id: "kvkk", ad: "KVKK / GDPR Aydınlatma Formu" },
   { id: "imza_formu", ad: "İmza Formu (VIS Onay Sayfası)" },
@@ -497,10 +524,21 @@ iDATA teslim fisi (kagit fis; ustte "Pasaportunuz bu fis ile teslim edilecektir"
 - lastName: "SOYADI", firstName: "ADI", passportNo: "PASAPORT NO"; tarihler GG/AA/YYYY (ONCE GUN sonra AY: 01/12/2026 = 1 Aralik 2026 -> 2026-12-01) -> YYYY-MM-DD (basvuruTarihi: "BAŞVURU TARİHİ", seyahatTarihi: "SEYAHAT TARİHİ", birthDate: "DOĞUM TARİHİ")
 - Ucret satirlarini (KOORDINASYON, KONSOLOSLUK BEDELI, SMS) YAZMA
 
+Turk sirket belgesi (Oda faaliyet belgesi, Oda sicil kayit sureti, Vergi levhasi, Imza sirkuleri, Ticaret sicil gazetesi — KISI degil FIRMA belgesi):
+{"type":"sirket","belge":"oda|sicilsuret|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":"","odaSicilNo":"","sonYil":0}
+- odaSicilNo: "Oda Sicil No" (orn 34997), Ticaret Sicil No DEGIL
+- sonYil: YALNIZ vergi levhasinda — "YIL / BEYAN OLUNAN MATRAH" tablosundaki EN BUYUK yil (orn 2025)
+- belge: oda = Oda faaliyet belgesi; sicilsuret = Ticaret/Sanayi Odasi SICIL KAYIT SURETI; vergi; imza (imza sirkuleri); sicil (ticaret sicil gazetesi)
+- unvan: firmanin TAM ticaret unvani Turkce harflerle aynen. tarih: belgenin duzenlenme tarihi.
+
+Fuar katilim karti / fuar bileti (Ausstellerausweis / Exhibitor / Besucher / Visitor / e-ticket; fuar adi, tarihleri, kisi ve firma adi yazar — pasaport/vize DEGILDIR):
+{"type":"fuar","fuarAdi":"","sehir":"","ulke":"","start":"YYYY-MM-DD","end":"YYYY-MM-DD","firstName":"","lastName":"","firma":"","kartNo":"","kartTuru":"exhibitor|visitor|ticket"}
+- Kartta genelde SOYAD ustte, AD altta ("ÖZSOY" / "KEMAL" → lastName ÖZSOY, firstName KEMAL). ulke Turkce (Almanya...). Tarihler fuar tarihleri.
+
 Vize RET karari (konsolosluk mektubu: "ABLEHNUNGSBESCHEID" / "Refus de visa" / "Rifiuto del visto" / "Refusal of visa" / "Denegación de visado" — ustunde iDATA etiketli pasaport olabilir; pasaport fotografi DEGILDIR, type "ret"):
 {"type":"ret","country":"","firstName":"","lastName":"","passportNo":"","takipNo":"","decisionDate":"YYYY-MM-DD","reasons":[""]}
 - country: reddeden ulke Turkce (Almanca mektup / "Auslandsvertretung" → "Almanya"; Fransizca → "Fransa"; Italyanca → "İtalya")
-- iDATA etiketi varsa: takipNo = etiketteki kod (orn S4098668), ad soyad ve pasaport no etiketten (GULGUN TUGAL, U25249242). Yoksa hitap satirindaki soyad ("Frau TUGAL" → lastName "TUGAL")
+- iDATA etiketi varsa: takipNo = etiketteki kod (orn S4098668 — S + 7 RAKAM; "/" ya da harf okursan rakami tekrar bak), ad soyad ve pasaport no etiketten (GULGUN TUGAL, U25249242). Etikette isim "AD SOYAD" sirasindadir: "RAMAZAN TATLISU" → firstName RAMAZAN, lastName TATLISU. Yoksa hitap satirindaki soyad ("Frau TUGAL" → lastName "TUGAL")
 - reasons: YALNIZ ISARETLI (X / ✓) kutularin gerekcesi, Turkce kisa (orn "Seyahat amacı ve koşulları kanıtlanmadı", "Yeterli maddi imkan kanıtlanmadı", "Geri dönüş niyeti şüpheli", "Sahte/değiştirilmiş belge"). Isaret gorunmuyorsa bos dizi — TAHMIN ETME
 - decisionDate: mektubun tarihi gorunuyorsa
 
@@ -564,7 +602,7 @@ GG-AA-YYYY -> direkt kullan
   if (!m) return { dtype: null, json: null };
   try {
     const json = JSON.parse(m[0]);
-    const dtype = json.type === 'ret' ? 'ret' : json.type === 'idatafis' ? 'idatafis' : json.type === 'residence' ? 'residence' : json.type === 'idcard' ? 'idcard' : json.type === 'passport' ? 'passport' : json.type === 'schengen' ? 'schengen' : json.type === 'usa' ? 'usa' : (json.passportNo ? 'passport' : json.visaNumber ? 'schengen' : json.endDate ? 'usa' : null);
+    const dtype = json.type === 'sirket' ? 'sirket' : json.type === 'fuar' ? 'fuar' : json.type === 'ret' ? 'ret' : json.type === 'idatafis' ? 'idatafis' : json.type === 'residence' ? 'residence' : json.type === 'idcard' ? 'idcard' : json.type === 'passport' ? 'passport' : json.type === 'schengen' ? 'schengen' : json.type === 'usa' ? 'usa' : (json.passportNo ? 'passport' : json.visaNumber ? 'schengen' : json.endDate ? 'usa' : null);
     // MRZ doğrulaması: bitiş tarihi (kontrol basamağı tutuyorsa) ve yabancı pasaportta ad/soyad/uyruk/numara
     if (dtype === 'passport') { const fx = applyMrz(json); if (fx.length) console.log('MRZ düzeltme:', fx.join(' | ')); } else { delete json.mrz1; delete json.mrz2; }
     console.log('Detected:', dtype, 'Name:', json.firstName, json.lastName);
@@ -1245,7 +1283,7 @@ const getCustomerById = async (db, custId) => {
     const doc = await db.collection('customers').doc(String(custId)).get();
     if (doc.exists) {
       const d = doc.data();
-      return { id: doc.id, name: `${d.firstName || ''} ${d.lastName || ''}`.trim(), phone: d.phone || '', email: d.email || '' };
+      return { id: doc.id, name: `${d.firstName || ''} ${d.lastName || ''}`.trim(), phone: d.phone || '', email: d.email || '', companyName: d.companyName || d.company || '' };
     }
   } catch (e) { console.error('[BOT] müşteri getirilemedi:', e.message); }
   return null;
@@ -1456,7 +1494,8 @@ exports.telegramBot = functions
                   resitDegil: false,
                 });
                 try { await cfg.db.collection('visa_applications').doc(String(rec.id)).set({ evrakLink: `https://vize.paydostur.com/#/yukle/${veId}` }, { merge: true }); } catch (e) { console.warn('[VİZEEVRAK] link kayda yazılamadı:', e.message); } // otomatik maillerde {evrak_linki}
-                vizeEvrakMsg = `\n\n📁 *Vize Evrak* başvurusu da oluşturuldu.\n🔗 Müşteri linki:\nvize.paydostur.com/#/yukle/${veId}`;
+                const fb = (cust.companyName || cust.company) ? await firmaBelgeEkle(cfg.db, veId, cust.companyName || cust.company) : [];
+                vizeEvrakMsg = `\n\n📁 *Vize Evrak* başvurusu da oluşturuldu.\n🔗 Müşteri linki:\nvize.paydostur.com/#/yukle/${veId}${fb.length ? `\n${fb.join('\n')}` : ''}`;
               } catch (e) {
                 console.error('[VİZEEVRAK] başvuru hatası:', e);
                 vizeEvrakMsg = `\n\n⚠️ Vize Evrak başvurusu oluşturulamadı: ${e.message}`;
@@ -1618,10 +1657,45 @@ exports.telegramBot = functions
         const b64 = await dlPhoto(T, msg.document.file_id);
         if (!b64) return res.status(200).send('OK');
         const V = require('./vfs');
-        const vfs = V.parseVfs(await V.pdfText(Buffer.from(b64, 'base64')));
+        const buf = Buffer.from(b64, 'base64');
+        const ptext = await V.pdfText(buf);
+        const vfs = V.parseVfs(ptext);
+        const F = require('./fuarkart');
         if (vfs) {
           const text = await V.handleVfs({ db: cfg.db, vfs });
           await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+        } else if (ptext.replace(/\s+/g, '').length < 40) {
+          // Taranmış PDF (içinde metin yok — oda belgesi / sicil gazetesi tarayıcıdan): dosyanın kendisi yapay zekâya gider
+          const SB = require('./sirketbelge');
+          const t = await ai(K, [{ role: 'user', content: [
+            { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
+            { type: 'text', text: `Bu PDF bir sirket belgesi mi, fuar karti/bileti mi? Ikisi de degilse SADECE {"type":"none"} yaz.\n\nSIRKET BELGESI ISE:\n${SB.PROMPT}\n\nFUAR KARTI / BILETI ISE:\n${F.PROMPT}` },
+          ] }], 600);
+          let j = null; try { const m = String(t || '').replace(/```json|```/g, '').match(/\{[\s\S]*\}/); j = m ? JSON.parse(m[0]) : null; } catch { j = null; }
+          let text = '';
+          if (j && j.type === 'sirket' && j.unvan) {
+            if (!TURLER_OK.includes(j.belge)) j.belge = 'oda';
+            text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, veUpload, crmStore: storeFileP });
+          } else if (j && j.type === 'fuar') {
+            text = await F.handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, crmUpload: storeFile, veUpload });
+          }
+          if (text) await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+        } else if (require('./sirketbelge').turOfText(ptext)) {
+          // 🏢 Şirket belgesi PDF'i (oda faaliyet, vergi levhası…) → firmadaki açık başvuruların Vize Evrak'ına (bkz. sirketbelge.js)
+          const SB = require('./sirketbelge');
+          const json = await SB.readFromText(ai, K, ptext);
+          if (json) {
+            if (!TURLER_OK.includes(json.belge)) json.belge = SB.turOfText(ptext);
+            const text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf, mime: 'application/pdf' }, veUpload, crmStore: storeFileP });
+            await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+          } else await tg(T, 'sendMessage', { chat_id: msg.chat.id, text: '⚠️ Şirket belgesi tanındı ama firma unvanı okunamadı — Vize Evrak\'a elle yükleyin.', reply_to_message_id: msg.message_id });
+        } else if (F.looksLikeFuar(ptext)) {
+          // 🎪 Fuar katılım kartı PDF'i → başvuruya fuar bilgisi + Vize Evrak'a yükleme (bkz. fuarkart.js)
+          const json = await F.readFromText(ai, K, ptext);
+          if (json) {
+            const text = await F.handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf, mime: 'application/pdf' }, crmUpload: storeFile, veUpload });
+            await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+          }
         }
       } catch (e) {
         console.error('[BOT] PDF okunamadı:', e);
@@ -1659,6 +1733,21 @@ exports.telegramBot = functions
     const { dtype, json } = await detectType(K, b64);
     if (!dtype || !json) {
       await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text: lastAiError ? ('❌ Okunamadı.\nSebep: ' + lastAiError) : '❌ Tanınamadı. Pasaport, kimlik kartı, oturma izni veya vize yükleyin.' });
+      return res.status(200).send('OK');
+    }
+
+    // 🏢 Şirket belgesi (fotoğraf): firmadaki açık başvuruların Vize Evrak'ına — bkz. sirketbelge.js
+    if (dtype === 'sirket') {
+      if (!TURLER_OK.includes(json.belge)) json.belge = 'oda';
+      const text = await require('./sirketbelge').handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' }, veUpload, crmStore: storeFileP });
+      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
+      return res.status(200).send('OK');
+    }
+
+    // 🎪 Fuar katılım kartı (fotoğraf): başvuruya fuar bilgisi + Vize Evrak'a yükleme — bkz. fuarkart.js
+    if (dtype === 'fuar') {
+      const text = await require('./fuarkart').handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' }, crmUpload: storeFile, veUpload });
+      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
       return res.status(200).send('OK');
     }
 
@@ -1810,6 +1899,8 @@ const veLinkFor = async ({ db, visaId, tipId, olustur = vizeEvrakBasvuruOlustur 
   });
   const link = `https://vize.paydostur.com/#/yukle/${veId}`;
   await ref.set({ evrakLink: link, evrakTip: tipId }, { merge: true });
+  const firma = cust && (cust.companyName || cust.company);
+  if (firma && olustur === vizeEvrakBasvuruOlustur) await firmaBelgeEkle(db, veId, firma);
   return { status: 200, link };
 };
 exports.veLinkFor = veLinkFor;

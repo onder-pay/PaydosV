@@ -97,7 +97,8 @@ const handleIdataFis = async ({ db, json, b64, toStorage }) => {
   const redMi = /(^|\s)red/.test(normTr(v.status));
   if (redMi) { patch.retBelgeUrl = url; if (!v.resultAt) patch.resultAt = patch.idataFisAt; }
   await v._ref.set(patch, { merge: true });
-  return `${head}\n\n${yakin ? `🔎 Ad birebir değil: fişte "${kim}", CRM'de "${titleCaseTr(v.customerName || '')}" — doğru kişi mi kontrol edin\n` : ''}✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 ${redMi ? 'Görüntü ret mektubu olarak da saklandı' : 'Fiş görüntüsü saklandı'}${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
+  // Başlıkta CRM'deki yazım (ad-soyad sırası ve Türkçe harf doğru)
+  return `${head.replace(`👤 ${kim}`, `👤 ${titleCaseTr(v.customerName || kim)}`)}\n\n${yakin ? `🔎 Ad birebir değil: fişte "${kim}", CRM'de "${titleCaseTr(v.customerName || '')}" — doğru kişi mi kontrol edin\n` : ''}✅ *${titleCaseTr(v.customerName || kim)}* başvurusuna işlendi (${v.visaDuration || v.country || 'vize'}${v.status ? `, ${v.status}` : ''})${geldiNote}\n📎 ${redMi ? 'Görüntü ret mektubu olarak da saklandı' : 'Fiş görüntüsü saklandı'}${patch.travelStart ? `\n✈️ Muhtemel seyahat: ${dmy(patch.travelStart)}` : ''}${eski}\nℹ️ Pasaport iDATA'ya gelince/teslim edilince mailden otomatik haber verilir.`;
 };
 
 module.exports = { handleIdataFis, normalizeFis };
