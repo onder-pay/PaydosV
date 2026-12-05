@@ -2406,11 +2406,12 @@ export function VisaModule({ customers, visaApplications, setVisaApplications, i
                   <p style={{ margin: '2px 0 0', fontSize: '14px', fontWeight: '600' }}>{formatDate(selectedVisa.travelStart) || '?'} – {formatDate(selectedVisa.travelEnd) || '?'}</p>
                 </div>
               )}
-              {isTicariVisa(selectedVisa) && (selectedVisa.fuarAdi || selectedVisa.fuarLink || selectedVisa.fuarStart) && (
+              {isTicariVisa(selectedVisa) && (selectedVisa.fuarAdi || selectedVisa.fuarLink || selectedVisa.fuarStart || selectedVisa.fuarKartUrl) && (
                 <div style={{ background: 'rgba(245,158,11,0.08)', padding: '10px', borderRadius: '8px', border: '1px solid rgba(245,158,11,0.25)' }}>
                   <p style={{ margin: 0, fontSize: '10px', color: '#f59e0b' }}>🎪 Fuar</p>
                   {selectedVisa.fuarAdi && <p style={{ margin: '2px 0 0', fontSize: '14px', fontWeight: '600' }}>{selectedVisa.fuarAdi}</p>}
                   {(selectedVisa.fuarStart || selectedVisa.fuarEnd) && <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>{formatDate(selectedVisa.fuarStart) || '?'} – {formatDate(selectedVisa.fuarEnd) || '?'}</p>}
+                  {selectedVisa.fuarKartUrl && <a href={selectedVisa.fuarKartUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'block', marginTop: '4px', fontSize: '12px', color: '#60a5fa' }}>📎 Fuar katılım kartını aç</a>}
                   {/^https?:\/\/\S+\.\S+/.test(String(selectedVisa.fuarLink || '').trim()) && <a href={String(selectedVisa.fuarLink).trim()} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: '4px', fontSize: '12px', color: '#fbbf24', wordBreak: 'break-all' }}>↗ {String(selectedVisa.fuarLink).trim()}</a>}
                 </div>
               )}
