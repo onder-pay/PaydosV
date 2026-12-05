@@ -1,0 +1,86 @@
+// ===== 🏢 Şirket belgesi (oda faaliyet belgesi, vergi levhası, imza sirküleri, ticaret sicil gazetesi) =====
+// Belgede KİŞİ yok, FİRMA var → eşleştirme firmaya göre: CRM'de firması bu unvana uyan müşterilerin AÇIK vize başvuruları.
+// Her birinin Vize Evrak kaydında ilgili satıra (oda_kaydi / vergi_levhasi / imza_sirkuleri / ticaret_sicil) yüklenir,
+// durum "kontrol bekliyor". Dolu / onaylı satırın üzerine yazılmaz (yeni satır açılır).
+// Firma eşleşmesi sıkı: unvanın ayırt edici ilk iki kelimesi aynı olmalı ("TURKEY QTS …" ↔ "Turkey QTS Sertifikasyon");
+// yalnız "Turkey" gibi tek kelime yetmez. Oda belgesi 3 aydan eskiyse uyarılır.
+const { normTr, titleCaseTr, dmy } = require('./tr');
+const { veIdOf, veYukle } = require('./fuarkart');
+
+const esc = (s) => String(s == null ? '' : s).replace(/[_*`[]/g, '\\$&');
+const ymdOk = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ''));
+const closed = (v) => /onay|red|iptal/.test(normTr(v.status));
+
+const TURLER = {
+  oda: { ad: 'Oda faaliyet belgesi', slots: ['oda_kaydi'], dosya: 'oda_faaliyet' },
+  vergi: { ad: 'Vergi levhası', slots: ['vergi_levhasi'], dosya: 'vergi_levhasi' },
+  imza: { ad: 'İmza sirküleri', slots: ['imza_sirkuleri'], dosya: 'imza_sirkuleri' },
+  sicil: { ad: 'Ticaret sicil gazetesi', slots: ['ticaret_sicil'], dosya: 'ticaret_sicil' },
+};
+
+// PDF metninden tür (yoksa null)
+const turOfText = (text) => {
+  const t = normTr(text);
+  if (/oda faaliyet belgesi|faaliyet belgesi|oda kayit belgesi/.test(t)) return 'oda';
+  if (/vergi levhasi/.test(t)) return 'vergi';
+  if (/imza sirkuleri/.test(t)) return 'imza';
+  if (/ticaret sicil(i)? gazetesi/.test(t)) return 'sicil';
+  return null;
+};
+
+const PROMPT = `Bu bir Turk sirket belgesi. SADECE gecerli JSON dondur:
+{"type":"sirket","belge":"oda|vergi|imza|sicil","unvan":"","tarih":"YYYY-MM-DD","vkn":""}
+- belge: oda (Oda faaliyet / kayit belgesi), vergi (vergi levhasi), imza (imza sirkuleri), sicil (ticaret sicil gazetesi)
+- unvan: firmanin TAM ticaret unvani, Turkce harflerle aynen ("TURKEY QTS ULUSLARARASI ... LİMİTED ŞİRKETİ")
+- tarih: belgenin duzenlenme tarihi. vkn: vergi kimlik no varsa. Bulamadigin alani bos birak, tahmin etme.`;
+
+const readFromText = async (ai, key, text) => {
+  const t = await ai(key, [{ role: 'user', content: `BELGE METNI:\n${String(text).slice(0, 8000)}\n\n${PROMPT}` }], 400);
+  const m = String(t || '').replace(/```json|```/g, '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { const j = JSON.parse(m[0]); return j && j.type === 'sirket' && j.unvan ? j : null; } catch { return null; }
+};
+
+// Unvanın ayırt edici kelimeleri (hukuki ek ve genel kelimeler atılır)
+const GENEL = new Set(['ltd', 'limited', 'sti', 'sirketi', 'sirket', 'as', 'a', 's', 'anonim', 'san', 'sanayi', 'tic', 'ticaret', 've', 'ith', 'ithalat', 'ihr', 'ihracat', 'paz', 'pazarlama', 'ic', 'dis', 'ltdsti', 'koll', 'kollektif', 'sirk']);
+const sigWords = (s) => normTr(s).replace(/[.,&()/'"-]+/g, ' ').split(/\s+/).filter(w => w && !GENEL.has(w));
+const firmaUyar = (unvan, firma) => {
+  const A = sigWords(unvan), B = sigWords(firma);
+  if (!A.length || !B.length) return false;
+  if (A.length >= 2 && B.length >= 2) return A[0] === B[0] && A[1] === B[1];
+  // tek ayırt edici kelimeli firma ("Myhome Tekstil Ltd" → myhome, tekstil = 2; "Ekizoğlu Ltd" → 1): kelime uzun ve aynı olmalı
+  const k = (A.length === 1 ? A : B)[0];
+  return k.length >= 5 && A[0] === B[0];
+};
+
+const handleSirketBelge = async ({ db, vdb, json, file, veUpload }) => {
+  const tur = TURLER[json.belge] || TURLER.oda;
+  const unvan = String(json.unvan || '').replace(/\s+/g, ' ').trim();
+  const eskiMi = json.belge === 'oda' && ymdOk(json.tarih) && (Date.now() - new Date(json.tarih + 'T12:00:00Z').getTime()) > 90 * 86400000;
+  const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ' ⚠️ 3 aydan eski — konsolosluk güncel belge ister' : ''}` : ''}`;
+  if (!unvan) return `${head}\n\n⚠️ Firma unvanı okunamadı — yüklenmedi.`;
+
+  const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
+  const firmaCust = custs.filter(c => firmaUyar(unvan, c.companyName || c.company || ''));
+  const ids = new Set(firmaCust.flatMap(c => [String(c._docId), c.id != null ? String(c.id) : '']).filter(Boolean));
+  const visas = ids.size ? (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data() })).filter(v => !closed(v) && ids.has(String(v.customerId))) : [];
+  if (!visas.length) {
+    const kisi = firmaCust.slice(0, 5).map(c => `${c.firstName || ''} ${c.lastName || ''}`.trim()).filter(Boolean);
+    return `${head}\n\n⚠️ ${firmaCust.length ? `Bu firmadan ${firmaCust.length} müşteri var (${esc(kisi.map(titleCaseTr).join(', '))}) ama açık vize başvurusu yok` : 'CRM\'de bu firmadan müşteri bulunamadı (müşteri kartlarında firma adı boş ya da farklı olabilir)'} — yüklenmedi.`;
+  }
+  const lines = [];
+  for (const v of visas.slice(0, 15)) {
+    const nm = esc(titleCaseTr(v.customerName || ''));
+    const veId = veIdOf(v.evrakLink);
+    if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi`); continue; }
+    if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
+    try {
+      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ' — 3 aydan eski!' : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi' });
+      lines.push(r.ok ? `✅ ${nm} — yüklendi (kontrol bekliyor)` : `⚠️ ${nm} — ${r.text.replace(/^⚠️\s*/, '')}`);
+    } catch (e) { console.error('[sirket] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
+  }
+  if (visas.length > 15) lines.push(`… ve ${visas.length - 15} başvuru daha (elle yükleyin)`);
+  return `${head}\n\n📤 Firmadaki açık başvurular (${visas.length}):\n${lines.join('\n')}`;
+};
+
+module.exports = { turOfText, readFromText, handleSirketBelge, firmaUyar, PROMPT };

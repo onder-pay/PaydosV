@@ -38,8 +38,8 @@ const veIdOf = (link) => (String(link || '').match(/#\/yukle\/([\w-]{6,80})/) ||
 
 const SLOTLAR = ['davetiye_fuar', 'fuar_bileti_ek'];
 
-// Vize Evrak'a yükle → { ok, text }
-const veYukle = async ({ vdb, veUpload, veId, buf, mime, ad, fuarAdi }) => {
+// Vize Evrak'a yükle → { ok, text }. slots: tercih edilen evrak satırları (boşsa), yoksa yeni satır yeniAd
+const veYukle = async ({ vdb, veUpload, veId, buf, mime, fuarAdi, slots = SLOTLAR, yeniAd, not = 'Telegram botu: fuar katılım kartı', dosyaAd = 'fuar_karti', kaynak = 'basvuru_sahibi' }) => {
   const ref = vdb.collection('basvurular').doc(veId);
   const snap = await ref.get();
   if (!snap.exists) return { ok: false, text: '⚠️ Vize Evrak kaydı bulunamadı (link eski olabilir) — kart yalnız CRM\'e kaydedildi' };
@@ -48,9 +48,9 @@ const veYukle = async ({ vdb, veUpload, veId, buf, mime, ad, fuarAdi }) => {
   const liste0 = Array.isArray(d0.evrakListesi) ? d0.evrakListesi : [];
   // Hangi satır: fuar satırı boş (ya da reddedilmiş) ise o, değilse yeni satır
   const bos = (e) => !e.dosyaUrl || e.durum === 'reddedildi';
-  const hedef = liste0.find(e => SLOTLAR.includes(e.id) && bos(e) && !(d0.musteriYuklemeleri?.[e.id]?.dosyaUrl));
-  const evrakId = hedef ? hedef.id : `ek_fuarkart_${Date.now()}`;
-  const url = await veUpload(`basvurular/${veId}/${evrakId}-${Date.now()}-fuar_karti.${ext}`, buf, mime);
+  const hedef = liste0.find(e => slots.includes(e.id) && bos(e) && !(d0.musteriYuklemeleri?.[e.id]?.dosyaUrl));
+  const evrakId = hedef ? hedef.id : `ek_${dosyaAd}_${Date.now()}`;
+  const url = await veUpload(`basvurular/${veId}/${evrakId}-${Date.now()}-${dosyaAd}.${ext}`, buf, mime);
   let satir = '';
   await vdb.runTransaction(async (tx) => {
     const s = await tx.get(ref);
@@ -58,11 +58,11 @@ const veYukle = async ({ vdb, veUpload, veId, buf, mime, ad, fuarAdi }) => {
     const liste = Array.isArray(d.evrakListesi) ? [...d.evrakListesi] : [];
     const i = liste.findIndex(e => e.id === evrakId);
     if (i >= 0) {
-      liste[i] = { ...liste[i], durum: 'yuklendi', dosyaUrl: url, surum: (liste[i].surum ?? 0) + 1, vizeciNotu: liste[i].vizeciNotu || 'Telegram botu: fuar katılım kartı' };
+      liste[i] = { ...liste[i], durum: 'yuklendi', dosyaUrl: url, surum: (liste[i].surum ?? 0) + 1, vizeciNotu: liste[i].vizeciNotu || not };
       satir = liste[i].ad;
     } else {
-      satir = `Fuar katılım kartı${fuarAdi ? ` (${fuarAdi})` : ''}`;
-      liste.push({ id: evrakId, ad: satir, kaynak: 'basvuru_sahibi', durum: 'yuklendi', dosyaUrl: url, vizeciNotu: 'Telegram botu: fuar katılım kartı', surum: 1, eklenen: true });
+      satir = yeniAd || `Fuar katılım kartı${fuarAdi ? ` (${fuarAdi})` : ''}`;
+      liste.push({ id: evrakId, ad: satir, kaynak, durum: 'yuklendi', dosyaUrl: url, vizeciNotu: not, surum: 1, eklenen: true });
     }
     tx.update(ref, { evrakListesi: liste });
   });
@@ -121,4 +121,4 @@ const handleFuarKart = async ({ db, vdb, json, file, crmUpload, veUpload }) => {
   return `${headFor(v.customerName || ad)}\n\n${lines.join('\n')}`;
 };
 
-module.exports = { looksLikeFuar, readFromText, handleFuarKart, veIdOf, PROMPT };
+module.exports = { looksLikeFuar, readFromText, handleFuarKart, veIdOf, veYukle, PROMPT };
