@@ -1662,6 +1662,22 @@ exports.telegramBot = functions
         if (vfs) {
           const text = await V.handleVfs({ db: cfg.db, vfs });
           await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+        } else if (ptext.replace(/\s+/g, '').length < 40) {
+          // Taranmış PDF (içinde metin yok — oda belgesi / sicil gazetesi tarayıcıdan): dosyanın kendisi yapay zekâya gider
+          const SB = require('./sirketbelge');
+          const t = await ai(K, [{ role: 'user', content: [
+            { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
+            { type: 'text', text: `Bu PDF bir sirket belgesi mi, fuar karti/bileti mi? Ikisi de degilse SADECE {"type":"none"} yaz.\n\nSIRKET BELGESI ISE:\n${SB.PROMPT}\n\nFUAR KARTI / BILETI ISE:\n${F.PROMPT}` },
+          ] }], 600);
+          let j = null; try { const m = String(t || '').replace(/```json|```/g, '').match(/\{[\s\S]*\}/); j = m ? JSON.parse(m[0]) : null; } catch { j = null; }
+          let text = '';
+          if (j && j.type === 'sirket' && j.unvan) {
+            if (!TURLER_OK.includes(j.belge)) j.belge = 'oda';
+            text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, veUpload, crmStore: storeFileP });
+          } else if (j && j.type === 'fuar') {
+            text = await F.handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, crmUpload: storeFile, veUpload });
+          }
+          if (text) await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
         } else if (require('./sirketbelge').turOfText(ptext)) {
           // 🏢 Şirket belgesi PDF'i (oda faaliyet, vergi levhası…) → firmadaki açık başvuruların Vize Evrak'ına (bkz. sirketbelge.js)
           const SB = require('./sirketbelge');

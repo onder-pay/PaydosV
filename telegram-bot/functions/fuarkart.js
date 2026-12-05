@@ -22,7 +22,7 @@ const PROMPT = `Bu bir fuar katilim karti / fuar bileti. SADECE gecerli JSON don
 {"type":"fuar","fuarAdi":"","sehir":"","ulke":"","start":"YYYY-MM-DD","end":"YYYY-MM-DD","firstName":"","lastName":"","firma":"","kartNo":"","kartTuru":"exhibitor|visitor|ticket"}
 - fuarAdi: fuarin adi (kartta yazmiyorsa tarih + sehir + organizator (orn Messe Frankfurt) ile biliniyorsa yaz: 12-15 Ocak Frankfurt ev tekstili fuari = "Heimtextil"); emin degilsen bos birak
 - ulke: Turkce (Almanya, Fransa, Italya...). Tarihler fuar tarihleri ("12.01. - 15.01.2027" → start 2027-01-12, end 2027-01-15)
-- Isim: kartta genelde SOYAD ustte/BUYUK, AD altta (orn "ÖZSOY" / "KEMAL" → lastName ÖZSOY, firstName KEMAL). Turkce harfleri AYNEN yaz
+- Isim: kelime arasinda yanlis bosluk varsa birlestir ("KARAT EKİN" → KARATEKİN). Kartta genelde SOYAD ustte/BUYUK, AD altta; Koelnmesse biletinde "AD SOYAD" tek satir (orn "ÖZSOY" / "KEMAL" → lastName ÖZSOY, firstName KEMAL). Turkce harfleri AYNEN yaz
 - firma: kart sahibinin firmasi (orn "Myhome Tekstil ... Ltd. Sti."), kartNo: kartin numarasi/barkod numarasi
 - kartTuru: "EXHIBITOR / Aussteller" → exhibitor; "VISITOR / Besucher / 1-day ticket / Einmaleintritt" → visitor
 - Fuar karti / bileti DEGILSE {"type":"none"} dondur. Tahmin etme.`;
@@ -85,10 +85,12 @@ const handleFuarKart = async ({ db, vdb, json, file, crmUpload, veUpload }) => {
   const visas = (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data(), _ref: d.ref }));
   const okunan = new Set(words(ad));
   const key = (s) => words(s).sort().join(' ');
-  let cand = visas.filter(v => !closed(v) && key(v.customerName) === key(ad));
+  // Boşluksuz karşılaştırma da: PDF metni ismi bölebiliyor ("KARAT EKİN" = Karatekin)
+  const bitisik = (x) => words(x).join('');
+  let cand = visas.filter(v => !closed(v) && (key(v.customerName) === key(ad) || bitisik(v.customerName) === bitisik(ad)));
   if (!cand.length) {
     const { matchVisas } = require('./gelenmail');
-    cand = matchVisas({ name: ad, pnr: '', purpose: json.ulke || '' }, visas).filter(v => okunan.has(lastWord(v.customerName)));
+    cand = matchVisas({ name: ad, pnr: '', purpose: json.ulke || '' }, visas).filter(v => okunan.has(lastWord(v.customerName)) || bitisik(ad).endsWith(lastWord(v.customerName)));
   }
   if (cand.length > 1) { const t = cand.filter(v => /ticari|fuar|is /.test(normTr(`${v.visaDuration || ''} ${v.visaType || ''} `))); if (t.length) cand = t; }
   if (cand.length > 1 && json.ulke) { const u = cand.filter(v => normTr(v.country) === normTr(json.ulke)); if (u.length) cand = u; }
