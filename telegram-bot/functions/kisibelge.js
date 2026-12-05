@@ -56,7 +56,72 @@ const tarihOf = (text) => {
 };
 const gunFarki = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000);
 
-const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file }) => {
+// ===== 👨‍👩‍👧 Nüfus kayıt örneğinden aile =====
+// Tablodaki yakınlar (Babası, Annesi, Eşi, Oğlu, Kızı, Kardeşi) okunur: CRM'de TC ile varsa bağlanır, yoksa müşteri kartı açılır.
+// Ölmüş kişiye kart açılmaz. Yapay zekânın okuduğu TC belgede birebir geçmeli ve TC algoritmasına uymalı; ad-soyad belgede geçmeli.
+const YAKIN = [[/^(babasi|annesi)$/, 'Anne/Baba'], [/^esi$/, 'Eş'], [/^(oglu|kizi|cocugu)$/, 'Çocuk'], [/kardesi$/, 'Kardeş']];
+const INV = { 'Eş': 'Eş', 'Çocuk': 'Anne/Baba', 'Anne/Baba': 'Çocuk', 'Kardeş': 'Kardeş' };
+const NUFUS_PROMPT = `Bu bir nufus kayit ornegi metni. Tablodaki HER kisiyi cikar. SADECE gecerli JSON:
+{"kisiler":[{"yakinlik":"Kendisi|Babası|Annesi|Eşi|Oğlu|Kızı|Kardeşi|…","tc":"","ad":"","soyad":"","cinsiyet":"E|K","dogumYeri":"","dogumTarihi":"YYYY-MM-DD","olu":false}]}
+- Metinde alanlar bitisik olabilir: "RAŞİT ŞAMAORHANÜMMÜ" = ad RAŞİT, soyad ŞAMA, baba ORHAN, ana ÜMMÜ. Baba/ana adini AD yapma.
+- olu: "Ölüm:" yaninda tarih varsa true, "SAĞ" ise false. Turkce harfleri aynen yaz. TC'yi metinden birebir kopyala.`;
+
+const nufusAile = async ({ db, ai, key, text, sahip, genId, placeTr = (x) => x }) => {
+  const raw = await ai(key, [{ role: 'user', content: `METIN:\n${String(text).slice(0, 12000)}\n\n${NUFUS_PROMPT}` }], 1500);
+  let kisiler = [];
+  try { const m = String(raw || '').replace(/```json|```/g, '').match(/\{[\s\S]*\}/); kisiler = (m ? JSON.parse(m[0]).kisiler : []) || []; } catch { kisiler = []; }
+  const metin = String(text).replace(/\s+/g, '');
+  const metinN = normTr(text).replace(/\s+/g, '');
+  const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
+  const key_ = (c) => String(c.id ?? c._docId);
+  const sahipKey = key_(sahip);
+  const famOf = (c) => (Array.isArray(c.family) ? c.family : []).filter(f => f && f.id);
+  const writes = new Map(); // key → { ref, family }
+  const famGet = (c) => writes.has(key_(c)) ? writes.get(key_(c)).family : famOf(c);
+  const link = (a, b, rel) => {
+    for (const [x, y, r] of [[a, b, rel], [b, a, INV[rel] || 'Diğer']]) {
+      const f = famGet(x);
+      if (f.some(z => String(z.id) === key_(y))) continue;
+      writes.set(key_(x), { ref: db.collection('customers').doc(String(x._docId || x.id)), family: [...f, { id: key_(y), rel: r }] });
+    }
+  };
+  const out = [], bag = [];
+  for (const k of kisiler) {
+    const yak = normTr(k.yakinlik || '').replace(/\s+/g, ' ').trim();
+    const rel = (YAKIN.find(([re]) => re.test(yak)) || [])[1];
+    if (!rel) continue; // Kendisi ya da uzak akraba
+    const tc = String(k.tc || '').replace(/\D/g, '');
+    const adOk = k.ad && k.soyad && metinN.includes(normTr(k.ad).replace(/\s+/g, '')) && metinN.includes(normTr(k.soyad).replace(/\s+/g, ''));
+    if (!isValidTc(tc) || !metin.includes(tc) || !adOk) { out.push(`⚠️ ${esc(k.yakinlik || '?')}: okunamadı — atlandı`); continue; }
+    const ad = titleCaseTr(`${k.ad} ${k.soyad}`);
+    let c = custs.find(x => String(x.tcKimlik || '').trim() === tc);
+    if (!c) {
+      if (k.olu) { out.push(`🕊 ${esc(k.yakinlik)}: ${esc(ad)} — vefat etmiş, kart açılmadı`); continue; }
+      const id = genId();
+      const birth = /^\d{4}-\d{2}-\d{2}$/.test(k.dogumTarihi || '') ? k.dogumTarihi : '';
+      // e-Devlet nüfus kaydı İ/ı ayrımı yapar (belgede İ geçiyorsa "ASLIHAN"daki I = ı) → belge düzeyinde karar (CLAUDE.md §2: ayrım tüm metinde aranır)
+      const { namePairForSave } = require('./tr');
+      const cap = (x) => String(x || '').trim().split(/\s+/).map(w => w.toLocaleLowerCase('tr-TR')).map(w => w.charAt(0).toLocaleUpperCase('tr-TR') + w.slice(1)).join(' ');
+      const [fn, ln] = /[İı]/.test(text) ? [cap(k.ad), cap(k.soyad)] : namePairForSave(k.ad, k.soyad);
+      c = { id, _docId: String(id), firstName: fn, lastName: ln, tcKimlik: tc, birthDate: birth, birthPlace: k.dogumYeri ? placeTr(k.dogumYeri) : '', gender: k.cinsiyet === 'K' ? 'Kadın' : k.cinsiyet === 'E' ? 'Erkek' : '',
+        phone: '', email: '', city: '', sector: '', companyName: '', notes: `Nüfus kaydından (${titleCaseTr(`${sahip.firstName || ''} ${sahip.lastName || ''}`)} — ${k.yakinlik})`, tkMemberNo: '', tags: '[]', activities: '[]',
+        passports: '[]', schengenVisas: '[]', usaVisa: '{}', verified: false, family: [], createdBy: 'Telegram Bot (nüfus kaydı)', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      const { _docId, ...rec } = c;
+      await db.collection('customers').doc(String(id)).set(rec);
+      custs.push(c);
+      out.push(`🆕 ${esc(k.yakinlik)}: ${esc(ad)} — müşteri kartı açıldı`);
+    } else out.push(`🔗 ${esc(k.yakinlik)}: ${esc(titleCaseTr(`${c.firstName || ''} ${c.lastName || ''}`))} — kayıtlıydı, bağlandı`);
+    if (key_(c) !== sahipKey) { link(sahip, c, rel); bag.push([c, rel]); }
+  }
+  // Eşin de çocuğu, çocuklar birbirinin kardeşi (CRM'de "Eksik bağlantı" kalmasın)
+  const esler = bag.filter(([, r]) => r === 'Eş').map(([x]) => x), cocuklar = bag.filter(([, r]) => r === 'Çocuk').map(([x]) => x);
+  esler.forEach(e => cocuklar.forEach(ch => link(e, ch, 'Çocuk')));
+  cocuklar.forEach((x, i) => cocuklar.slice(i + 1).forEach(y => link(x, y, 'Kardeş')));
+  for (const w of writes.values()) await w.ref.set({ family: w.family, updatedAt: new Date().toISOString() }, { merge: true });
+  return out;
+};
+
+const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file, ai, key, genId, placeTr }) => {
   const T = TURLER[tur];
   const tarih = tarihOf(text);
   const head = `👤 *${T.ad}*${tarih ? `\n📅 Alındığı gün: ${dmy(tarih)}` : ''}`;
@@ -71,8 +136,12 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file }) => {
   const ad = `${c.firstName || ''} ${c.lastName || ''}`.trim();
   const ids = new Set(cs.flatMap(x => [String(x._docId), x.id != null ? String(x.id) : '']).filter(Boolean));
   const visas = (await db.collection('visa_applications').get()).docs.map(d => d.data()).filter(v => !closed(v) && ids.has(String(v.customerId)));
-  const h2 = `${head}\n👤 ${esc(titleCaseTr(ad))} · TC ${tcGizli(String(c.tcKimlik))}`;
-  if (!visas.length) return `${h2}\n\n⚠️ Açık vize başvurusu yok — yüklenmedi.`;
+  let h2 = `${head}\n👤 ${esc(titleCaseTr(ad))} · TC ${tcGizli(String(c.tcKimlik))}`;
+  if (tur === 'nufus' && ai && genId) {
+    try { const a = await nufusAile({ db, ai, key, text, sahip: c, genId, placeTr }); if (a.length) h2 += `\n\n👨‍👩‍👧 *Aile (nüfus kaydından)*\n${a.join('\n')}`; }
+    catch (e) { console.error('[nufus] aile:', e); h2 += '\n\n⚠️ Aile bilgileri işlenemedi'; }
+  }
+  if (!visas.length) return `${h2}\n\n⚠️ Açık vize başvurusu yok — Vize Evrak'a yüklenmedi.`;
   const lines = [];
   for (const v of visas.slice(0, 5)) {
     const nm = `${esc(v.visaDuration || v.country || 'vize')}`;
@@ -94,4 +163,4 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file }) => {
   return `${h2}\n\n${lines.join('\n')}`;
 };
 
-module.exports = { turOfText, tcsOf, sahipTc, tarihOf, handleKisiBelge, isValidTc };
+module.exports = { nufusAile, turOfText, tcsOf, sahipTc, tarihOf, handleKisiBelge, isValidTc };
