@@ -1389,14 +1389,9 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                           <InfoBox label="Geçerlilik Tarihi" value={formatDate(p.expiryDate)} highlight={p.expiryDate && getDaysLeft(p.expiryDate) <= 180} />
                         </div>
                         {p.image && (
-                          <div>
-                            <img src={p.image} alt="Pasaport ⚠️ görsel açılamadı — tekrar yükleyin"
-                              onError={onDocImgError}
-                              onClick={() => setImagePreview({ show: true, src: p.image, title: `Pasaport - ${p.passportNo}`, file: `${c.firstName || ''} ${c.lastName || ''} Pasaport ${p.passportNo || ''}` })}
-                              style={{ width: '100%', aspectRatio: '125/90', objectFit: 'cover', borderRadius: '10px', border: '1px solid rgba(59,130,246,0.3)', cursor: 'zoom-in', display: 'block' }} />
-                            <button type="button" onClick={() => downloadUrl(p.image, `${c.firstName || ''} ${c.lastName || ''} Pasaport ${p.passportNo || ''}`).catch(e => showToast('İndirilemedi: ' + e.message, 'error'))}
-                              style={{ marginTop: '6px', width: '100%', padding: '7px', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.35)', borderRadius: '8px', color: '#60a5fa', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>⬇️ Pasaportu indir</button>
-                          </div>
+                          <DocImageButtons label="Pasaport" color="#60a5fa"
+                            onShow={() => setImagePreview({ show: true, src: p.image, title: `Pasaport - ${p.passportNo}`, file: `${c.firstName || ''} ${c.lastName || ''} Pasaport ${p.passportNo || ''}` })}
+                            onDownload={() => downloadUrl(p.image, `${c.firstName || ''} ${c.lastName || ''} Pasaport ${p.passportNo || ''}`).catch(e => showToast('İndirilemedi: ' + e.message, 'error'))} />
                         )}
                       </div>
                     </div>
@@ -1458,9 +1453,9 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                           <InfoBox label="Bitiş" value={formatDate(v.endDate)} highlight={v.endDate && getDaysLeft(v.endDate) <= 90} />
                         </div>
                         {v.image && (
-                          <img src={v.image} alt="Vize ⚠️ görsel açılamadı — tekrar yükleyin" onError={onDocImgError}
-                            onClick={() => setImagePreview({ show: true, src: v.image, title: `Schengen - ${v.country}` })}
-                            style={{ width: '100%', aspectRatio: '125/90', objectFit: 'cover', borderRadius: '10px', border: '1px solid rgba(16,185,129,0.3)', cursor: 'zoom-in', display: 'block' }} />
+                          <DocImageButtons label="Vize" color="#10b981"
+                            onShow={() => setImagePreview({ show: true, src: v.image, title: `Schengen - ${v.country}`, file: `${c.firstName || ''} ${c.lastName || ''} Schengen ${v.country || ''}` })}
+                            onDownload={() => downloadUrl(v.image, `${c.firstName || ''} ${c.lastName || ''} Schengen ${v.country || ''}`).catch(e => showToast('İndirilemedi: ' + e.message, 'error'))} />
                         )}
                       </div>
                     </div>
@@ -1511,7 +1506,9 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                         <InfoBox label="Vize Bitiş" value={formatDate(cUsa.endDate)} highlight={cUsa.endDate && getDaysLeft(cUsa.endDate) <= 30} />
                       </div>
                       {cUsa.image && (
-                        <img src={cUsa.image} alt="ABD Vizesi ⚠️ görsel açılamadı — tekrar yükleyin" onError={onDocImgError} onClick={() => setImagePreview({ show: true, src: cUsa.image, title: 'ABD Vizesi' })} style={{ width: '100%', aspectRatio: '125/90', objectFit: 'cover', borderRadius: '10px', border: '1px solid rgba(139,92,246,0.3)', cursor: 'zoom-in', display: 'block' }} />
+                        <DocImageButtons label="ABD vizesi" color="#a78bfa"
+                          onShow={() => setImagePreview({ show: true, src: cUsa.image, title: 'ABD Vizesi', file: `${c.firstName || ''} ${c.lastName || ''} ABD Vizesi` })}
+                          onDownload={() => downloadUrl(cUsa.image, `${c.firstName || ''} ${c.lastName || ''} ABD Vizesi`).catch(e => showToast('İndirilemedi: ' + e.message, 'error'))} />
                       )}
                     </div>
                   </div>
@@ -3510,6 +3507,17 @@ function FamilyBox({ c, customers, setCustomers, showToast, isMobile, onOpen }) 
           {words.length > 0 && !results.length && <div style={{ fontSize: '12px', color: '#64748b' }}>Eşleşen müşteri yok — önce müşteriyi kaydedin.</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+// Kartta belge görseli yerine düğme: görsel ancak tıklanınca açılır (sayfa kısa kalır, mobil veri harcanmaz, ekranda pasaport fotoğrafı açıkta durmaz)
+function DocImageButtons({ label, color = '#60a5fa', onShow, onDownload }) {
+  const b = { flex: 1, padding: '10px', background: `${color}1f`, border: `1px solid ${color}59`, borderRadius: '8px', color, cursor: 'pointer', fontSize: '13px', fontWeight: 600, fontFamily: 'inherit' };
+  return (
+    <div style={{ display: 'flex', gap: '8px', width: '100%', alignSelf: 'stretch' }}>
+      <button type="button" onClick={onShow} style={b}>🖼️ {label} görselini göster</button>
+      {onDownload && <button type="button" onClick={onDownload} title="İndir" style={{ ...b, flex: '0 0 auto', padding: '10px 14px' }}>⬇️</button>}
     </div>
   );
 }
