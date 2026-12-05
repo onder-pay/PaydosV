@@ -1315,6 +1315,7 @@ export function CustomerModule({ customers, setCustomers, tours = [], visaApplic
                     )}
                   </div>
 
+                  {(c.companyName || c.company) && <FirmaBelgeleri companyName={c.companyName || c.company} />}
                   <FamilyBox c={c} customers={customers} setCustomers={setCustomers} showToast={showToast} isMobile={isMobile} onOpen={(d) => { setDetailTab('info'); setSelectedCustomer(d); }} />
 
                   {c.notes && (
@@ -2715,7 +2716,15 @@ export function CompanyPicker({ value, onChange }) {
   const ensure = async () => {
     if (list || loading) return;
     setLoading(true); setErr('');
-    try { setList(await loadCompanies()); }
+    try {
+      // DTO üye listesi + belgeyle eklenmiş yeni firmalar (listede yoksa) — [unvan, sicil, belgeli, yeni]
+      const [dto, docs] = await Promise.all([loadCompanies(), loadCompanyDocs()]);
+      const byNorm = new Map(docs.map(d => [unvanNormTr(d.unvan), d]));
+      const merged = dto.map(c => byNorm.has(unvanNormTr(c[0])) ? [c[0], c[1], true, false] : c);
+      const inList = new Set(dto.map(c => unvanNormTr(c[0])));
+      docs.filter(d => d.unvan && !inList.has(unvanNormTr(d.unvan))).forEach(d => merged.unshift([d.unvan, d.odaSicilNo || '', true, true]));
+      setList(merged);
+    }
     catch (e) { setErr('Liste yüklenemedi — elle yazabilirsiniz'); }
     finally { setLoading(false); }
   };
@@ -2752,6 +2761,8 @@ export function CompanyPicker({ value, onChange }) {
               onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
               {c[0]}
               {c[1] && <span style={{ color: '#64748b', marginLeft: '6px' }}>· Sicil {c[1]}</span>}
+              {c[3] && <span style={{ color: '#10b981', marginLeft: '6px' }}>· 🆕 yeni firma</span>}
+              {c[2] && <span title="Firma belgeleri kayıtlı (oda faaliyet, vergi levhası…)" style={{ color: '#a78bfa', marginLeft: '6px' }}>· 🗄 belgeli</span>}
             </div>
           ))}
           {!loading && !err && results.length === 0 && <div style={{ padding: '8px 12px', fontSize: '12px', color: '#64748b' }}>Listede bulunamadı</div>}
@@ -3254,6 +3265,26 @@ export const validatePassportNo = (passportNo, foreign = false) => {
   return null; // geçerli
 };
 
+// 🗄 Firma belgeleri (bot oda faaliyet / vergi levhası… okuyunca yazar): company_docs — DTO listesinde olmayan firmalar da burada
+let _companyDocsCache = null;
+export const loadCompanyDocs = async (fresh = false) => {
+  if (_companyDocsCache && !fresh) return _companyDocsCache;
+  try { _companyDocsCache = (await getDocs(collection(db, 'company_docs'))).docs.map(d => ({ ...d.data(), _id: d.id })); }
+  catch (e) { console.warn('company_docs okunamadı:', e.message); _companyDocsCache = []; }
+  return _companyDocsCache;
+};
+const unvanNormTr = (s) => normalizeTr(s).replace(/[^a-z0-9]+/g, ' ').trim();
+const FIRMA_GENEL = new Set(['ltd', 'limited', 'sti', 'sirketi', 'sirket', 'as', 'a', 's', 'anonim', 'san', 'sanayi', 'tic', 'ticaret', 've', 'ith', 'ithalat', 'ihr', 'ihracat', 'paz', 'pazarlama', 'ic', 'dis']);
+const firmaSig = (s) => unvanNormTr(s).split(' ').filter(w => w && !FIRMA_GENEL.has(w));
+// Müşterinin firması için firma belgesi kaydı (bot ile aynı kural: tam unvan ya da ayırt edici ilk iki kelime)
+export const companyDocFor = (list, companyName) => {
+  if (!companyName || !list?.length) return null;
+  const n = unvanNormTr(companyName);
+  const B = firmaSig(companyName);
+  return list.find(d => unvanNormTr(d.unvan) === n)
+    || list.find(d => { const A = firmaSig(d.unvan); return A.length >= 2 && B.length >= 2 && A[0] === B[0] && A[1] === B[1]; }) || null;
+};
+
 export const loadCompanies = async () => {
   if (_companyCache) return _companyCache;
   const r = await fetch('/companies.json');
@@ -3479,6 +3510,34 @@ function FamilyBox({ c, customers, setCustomers, showToast, isMobile, onOpen }) 
           {words.length > 0 && !results.length && <div style={{ fontSize: '12px', color: '#64748b' }}>Eşleşen müşteri yok — önce müşteriyi kaydedin.</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+// ===== 🗄 Müşteri kartında firmanın belgeleri (bot gruba atılan oda faaliyet / vergi levhası… belgesinden kaydeder) =====
+const FIRMA_BELGE_AD = { oda: ['Oda faaliyet belgesi', 3], sicilsuret: ['Oda sicil kayıt sureti', 6], vergi: ['Vergi levhası', 0], imza: ['İmza sirküleri', 0], sicil: ['Ticaret sicil gazetesi', 0] };
+function FirmaBelgeleri({ companyName }) {
+  const [d, setD] = useState(undefined);
+  useEffect(() => { let on = true; loadCompanyDocs().then(list => { if (on) setD(companyDocFor(list, companyName)); }); return () => { on = false; }; }, [companyName]);
+  if (!d) return null; // kayıt yoksa kutu çıkmaz (belge gruba atılınca oluşur)
+  const docs = Object.entries(d.docs || {}).filter(([k]) => FIRMA_BELGE_AD[k]);
+  const durum = (k, tarih) => {
+    const ay = FIRMA_BELGE_AD[k][1];
+    if (!ay) return { t: tarih ? formatDate(tarih) : '', c: '#94a3b8' };
+    if (!tarih) return { t: 'tarih yok', c: '#f59e0b' };
+    const son = new Date(tarih + 'T12:00:00'); son.setMonth(son.getMonth() + ay);
+    const kalan = Math.ceil((son - new Date()) / 86400000);
+    return kalan < 0 ? { t: `${formatDate(tarih)} · ${ay} ay geçti — yenisi lazım`, c: '#ef4444' } : { t: `${formatDate(tarih)} · ${kalan} gün daha geçerli`, c: kalan < 20 ? '#f59e0b' : '#10b981' };
+  };
+  return (
+    <div style={{ background: 'rgba(167,139,250,0.06)', border: '1px solid rgba(167,139,250,0.25)', borderRadius: '14px', padding: '12px 16px' }}>
+      <div style={{ fontSize: '11px', color: '#a78bfa', fontWeight: '700', marginBottom: '6px' }}>🗄 FİRMA BELGELERİ · {titleCaseTr(d.unvan)}{d.odaSicilNo ? ` · Sicil ${d.odaSicilNo}` : ''}</div>
+      {docs.length ? docs.map(([k, b]) => { const st = durum(k, b.tarih); return (
+        <div key={k} style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: '13px', padding: '3px 0' }}>
+          <a href={b.url} target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa', minWidth: '170px' }}>📎 {FIRMA_BELGE_AD[k][0]}</a>
+          <span style={{ fontSize: '12px', color: st.c }}>{st.t}</span>
+        </div>); }) : <div style={{ fontSize: '12px', color: '#64748b' }}>Belge yok.</div>}
+      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '6px' }}>Yeni belgeyi Telegram grubuna atın — bot firmaya kaydeder, bu firmadan açılan Vize Evrak başvurularına ekler.</div>
     </div>
   );
 }
