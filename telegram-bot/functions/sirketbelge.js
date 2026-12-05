@@ -53,12 +53,59 @@ const firmaUyar = (unvan, firma) => {
   return k.length >= 5 && A[0] === B[0];
 };
 
-const handleSirketBelge = async ({ db, vdb, json, file, veUpload }) => {
+// 🗄 Firma belgeleri deposu: CRM Firestore company_docs/<firma anahtarı> — belge bir kez firmaya kaydedilir;
+// o firmadan sonradan açılan Vize Evrak başvurularına oradan otomatik eklenir (firmaBelgeleriniEkle).
+// Anahtar: unvanın ayırt edici ilk iki kelimesi ("TURKEY QTS ULUSLARARASI…" ve "Turkey QTS" → turkey_qts)
+const firmaKey = (unvan) => sigWords(unvan).slice(0, 2).join('_').replace(/[^a-z0-9_]/g, '').slice(0, 80);
+const ODA_GUN = 90;
+const odaTaze = (tarih) => !ymdOk(tarih) || (Date.now() - new Date(tarih + 'T12:00:00Z').getTime()) <= ODA_GUN * 86400000;
+
+const firmaBelgesiKaydet = async ({ db, json, file, crmStore }) => {
+  const key = firmaKey(json.unvan);
+  if (!key) return null;
+  const { url, path } = await crmStore(file.buf, file.mime, `firma_${key}_${json.belge}`);
+  await db.collection('company_docs').doc(key).set({
+    key, unvan: String(json.unvan || '').replace(/\s+/g, ' ').trim(), ...(json.vkn ? { vkn: String(json.vkn) } : {}), updatedAt: new Date().toISOString(),
+    docs: { [json.belge]: { url, path, mime: file.mime, tarih: ymdOk(json.tarih) ? json.tarih : '', at: new Date().toISOString() } },
+  }, { merge: true });
+  return key;
+};
+
+// Yeni açılan Vize Evrak başvurusuna müşterinin firmasının kayıtlı belgelerini ekle → mesaj satırları
+// readFile(path) → Buffer (CRM deposundan)
+const firmaBelgeleriniEkle = async ({ db, vdb, veUpload, readFile, veId, companyName }) => {
+  const key = firmaKey(companyName || '');
+  if (!key || !vdb || !veId) return [];
+  const snap = await db.collection('company_docs').doc(key).get();
+  if (!snap.exists) return [];
+  const d = snap.data() || {};
+  if (!firmaUyar(d.unvan || '', companyName)) return [];
+  const out = [];
+  for (const [tur, b] of Object.entries(d.docs || {})) {
+    const T = TURLER[tur];
+    if (!T || !b || !b.path) continue;
+    if (tur === 'oda' && !odaTaze(b.tarih)) { out.push(`⚠️ ${T.ad} 3 aydan eski (${dmy(b.tarih)}) — eklenmedi, güncelini atın`); continue; }
+    try {
+      const buf = await readFile(b.path);
+      await veYukle({ vdb, veUpload, veId, buf, mime: b.mime || 'application/pdf', slots: T.slots, yeniAd: `${T.ad} (firma)`, not: `Firma belgelerinden otomatik (${b.tarih ? dmy(b.tarih) : 'tarihsiz'})`, dosyaAd: T.dosya });
+      out.push(`🗄 ${T.ad} firma belgelerinden eklendi`);
+    } catch (e) { console.warn('[firma] ekleme:', tur, e.message); out.push(`⚠️ ${T.ad} eklenemedi: ${String(e.message || e).slice(0, 60)}`); }
+  }
+  return out;
+};
+
+const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) => {
   const tur = TURLER[json.belge] || TURLER.oda;
   const unvan = String(json.unvan || '').replace(/\s+/g, ' ').trim();
   const eskiMi = json.belge === 'oda' && ymdOk(json.tarih) && (Date.now() - new Date(json.tarih + 'T12:00:00Z').getTime()) > 90 * 86400000;
   const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ' ⚠️ 3 aydan eski — konsolosluk güncel belge ister' : ''}` : ''}`;
   if (!unvan) return `${head}\n\n⚠️ Firma unvanı okunamadı — yüklenmedi.`;
+  // Önce firmaya kaydet (sonradan açılan başvurular buradan alır)
+  let kayit = '';
+  if (crmStore) {
+    try { const k = await firmaBelgesiKaydet({ db, json, file, crmStore }); if (k) kayit = `\n🗄 Firma belgelerine kaydedildi — bu firmadan yeni açılan başvurulara otomatik eklenir${eskiMi ? ' (3 aydan eski olduğu için oda belgesi eklenmez)' : ''}`; }
+    catch (e) { console.error('[firma] kayıt:', e); kayit = '\n⚠️ Firma belgelerine kaydedilemedi'; }
+  }
 
   const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
   const firmaCust = custs.filter(c => firmaUyar(unvan, c.companyName || c.company || ''));
@@ -66,7 +113,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload }) => {
   const visas = ids.size ? (await db.collection('visa_applications').get()).docs.map(d => ({ ...d.data() })).filter(v => !closed(v) && ids.has(String(v.customerId))) : [];
   if (!visas.length) {
     const kisi = firmaCust.slice(0, 5).map(c => `${c.firstName || ''} ${c.lastName || ''}`.trim()).filter(Boolean);
-    return `${head}\n\n⚠️ ${firmaCust.length ? `Bu firmadan ${firmaCust.length} müşteri var (${esc(kisi.map(titleCaseTr).join(', '))}) ama açık vize başvurusu yok` : 'CRM\'de bu firmadan müşteri bulunamadı (müşteri kartlarında firma adı boş ya da farklı olabilir)'} — yüklenmedi.`;
+    return `${head}${kayit}\n\nℹ️ ${firmaCust.length ? `Bu firmadan ${firmaCust.length} müşteri var (${esc(kisi.map(titleCaseTr).join(', '))}) ama açık vize başvurusu yok` : 'CRM\'de bu firmadan müşteri bulunamadı (müşteri kartlarında firma adı boş ya da farklı olabilir)'} — şimdilik hiçbir başvuruya yüklenmedi.`;
   }
   const lines = [];
   for (const v of visas.slice(0, 15)) {
@@ -80,7 +127,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload }) => {
     } catch (e) { console.error('[sirket] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
   }
   if (visas.length > 15) lines.push(`… ve ${visas.length - 15} başvuru daha (elle yükleyin)`);
-  return `${head}\n\n📤 Firmadaki açık başvurular (${visas.length}):\n${lines.join('\n')}`;
+  return `${head}${kayit}\n\n📤 Firmadaki açık başvurular (${visas.length}):\n${lines.join('\n')}`;
 };
 
-module.exports = { turOfText, readFromText, handleSirketBelge, firmaUyar, PROMPT };
+module.exports = { turOfText, readFromText, handleSirketBelge, firmaUyar, firmaKey, firmaBelgeleriniEkle, PROMPT };

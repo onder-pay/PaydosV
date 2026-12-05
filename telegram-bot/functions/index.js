@@ -95,14 +95,21 @@ const getVizeEvrakDb = () => {
   } catch (e) { console.error('[VİZEEVRAK] bağlantı hatası:', e.message); return null; }
 };
 
-// Herhangi bir dosyayı (PDF / görsel) CRM deposuna yükle → indirme linki
-const storeFile = async (buf, mime, name) => {
+// Herhangi bir dosyayı (PDF / görsel) CRM deposuna yükle → { url, path }
+const storeFileP = async (buf, mime, name) => {
   const bucket = admin.storage().bucket();
   const ext = /pdf/.test(mime) ? 'pdf' : 'jpg';
   const path = `documents/telegram/${name}_${Date.now()}_${genId().slice(0, 8)}.${ext}`;
   const token = genId();
   await bucket.file(path).save(buf, { contentType: mime, metadata: { metadata: { firebaseStorageDownloadTokens: token } } });
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  return { url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, path };
+};
+const storeFile = async (buf, mime, name) => (await storeFileP(buf, mime, name)).url;
+const readCrmFile = async (path) => (await admin.storage().bucket().file(path).download())[0];
+// Yeni Vize Evrak başvurusu → müşterinin firmasının kayıtlı belgeleri (oda faaliyet, vergi levhası…) eklenir (bkz. sirketbelge.js)
+const firmaBelgeEkle = async (db, veId, companyName) => {
+  try { return await require('./sirketbelge').firmaBelgeleriniEkle({ db, vdb: getVizeEvrakDb(), veUpload, readFile: readCrmFile, veId, companyName }); }
+  catch (e) { console.warn('[firma] belge ekleme:', e.message); return []; }
 };
 // Vize Evrak (ayrı Firebase projesi) deposuna yükle — uygulamanın kendi yüklemeleriyle aynı yol: basvurular/<id>/<evrak>-<zaman>-<ad>
 const TURLER_OK = ['oda', 'vergi', 'imza', 'sicil'];
@@ -1273,7 +1280,7 @@ const getCustomerById = async (db, custId) => {
     const doc = await db.collection('customers').doc(String(custId)).get();
     if (doc.exists) {
       const d = doc.data();
-      return { id: doc.id, name: `${d.firstName || ''} ${d.lastName || ''}`.trim(), phone: d.phone || '', email: d.email || '' };
+      return { id: doc.id, name: `${d.firstName || ''} ${d.lastName || ''}`.trim(), phone: d.phone || '', email: d.email || '', companyName: d.companyName || d.company || '' };
     }
   } catch (e) { console.error('[BOT] müşteri getirilemedi:', e.message); }
   return null;
@@ -1484,7 +1491,8 @@ exports.telegramBot = functions
                   resitDegil: false,
                 });
                 try { await cfg.db.collection('visa_applications').doc(String(rec.id)).set({ evrakLink: `https://vize.paydostur.com/#/yukle/${veId}` }, { merge: true }); } catch (e) { console.warn('[VİZEEVRAK] link kayda yazılamadı:', e.message); } // otomatik maillerde {evrak_linki}
-                vizeEvrakMsg = `\n\n📁 *Vize Evrak* başvurusu da oluşturuldu.\n🔗 Müşteri linki:\nvize.paydostur.com/#/yukle/${veId}`;
+                const fb = (cust.companyName || cust.company) ? await firmaBelgeEkle(cfg.db, veId, cust.companyName || cust.company) : [];
+                vizeEvrakMsg = `\n\n📁 *Vize Evrak* başvurusu da oluşturuldu.\n🔗 Müşteri linki:\nvize.paydostur.com/#/yukle/${veId}${fb.length ? `\n${fb.join('\n')}` : ''}`;
               } catch (e) {
                 console.error('[VİZEEVRAK] başvuru hatası:', e);
                 vizeEvrakMsg = `\n\n⚠️ Vize Evrak başvurusu oluşturulamadı: ${e.message}`;
@@ -1659,7 +1667,7 @@ exports.telegramBot = functions
           const json = await SB.readFromText(ai, K, ptext);
           if (json) {
             if (!TURLER_OK.includes(json.belge)) json.belge = SB.turOfText(ptext);
-            const text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf, mime: 'application/pdf' }, veUpload });
+            const text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf, mime: 'application/pdf' }, veUpload, crmStore: storeFileP });
             await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
           } else await tg(T, 'sendMessage', { chat_id: msg.chat.id, text: '⚠️ Şirket belgesi tanındı ama firma unvanı okunamadı — Vize Evrak\'a elle yükleyin.', reply_to_message_id: msg.message_id });
         } else if (F.looksLikeFuar(ptext)) {
@@ -1712,7 +1720,7 @@ exports.telegramBot = functions
     // 🏢 Şirket belgesi (fotoğraf): firmadaki açık başvuruların Vize Evrak'ına — bkz. sirketbelge.js
     if (dtype === 'sirket') {
       if (!TURLER_OK.includes(json.belge)) json.belge = 'oda';
-      const text = await require('./sirketbelge').handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' }, veUpload });
+      const text = await require('./sirketbelge').handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' }, veUpload, crmStore: storeFileP });
       await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
       return res.status(200).send('OK');
     }
@@ -1872,6 +1880,8 @@ const veLinkFor = async ({ db, visaId, tipId, olustur = vizeEvrakBasvuruOlustur 
   });
   const link = `https://vize.paydostur.com/#/yukle/${veId}`;
   await ref.set({ evrakLink: link, evrakTip: tipId }, { merge: true });
+  const firma = cust && (cust.companyName || cust.company);
+  if (firma && olustur === vizeEvrakBasvuruOlustur) await firmaBelgeEkle(db, veId, firma);
   return { status: 200, link };
 };
 exports.veLinkFor = veLinkFor;
