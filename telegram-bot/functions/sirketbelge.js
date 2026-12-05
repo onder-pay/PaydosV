@@ -85,9 +85,12 @@ const kimlikSync = (unvan, sicil, map) => {
 };
 const sonGun = (tarih, ay) => { const x = new Date(tarih + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + ay); return x.toISOString().slice(0, 10); };
 // Belge geçerlilik süresini aşmış mı (tarih yoksa bilinmez → eski sayılmaz)
-// Vergi levhası güncel mi: yıllık beyan (kurumlar vergisi nisan sonu, gelir vergisi mart sonu) sonrası yeni levha çıkar.
-// Mayıs'tan itibaren levhada geçen yılın beyanı (Y-1) olmalı; ocak–nisan arası bir önceki (Y-2) de güncel sayılır.
-const vergiBeklenenYil = (now = new Date()) => now.getMonth() >= 4 ? now.getFullYear() - 1 : now.getFullYear() - 2;
+// Vergi levhası güncel mi (levhadaki "YIL" tablosunun en büyük yılı = son beyan yılı):
+//  Y yılında, Y-1 kazancının levhası: gelir vergisi (şahıs) 1 Nisan, kurumlar vergisi (Ltd/AŞ) 1 Mayıs'ta oluşur;
+//  en geç 31 Mayıs'a kadar alınmalı. → 1 Haziran'dan itibaren Y-1 şart; ocak–mayıs Y-2 de geçerli
+//  (nisan–mayıs "geçiş": yenisi çıktı, 31 Mayıs'a kadar alınmalı).
+const vergiBeklenenYil = (now = new Date()) => now.getMonth() >= 5 ? now.getFullYear() - 1 : now.getFullYear() - 2;
+const vergiGecis = (now = new Date()) => now.getMonth() === 3 || now.getMonth() === 4; // nisan, mayıs
 const vergiGuncel = (yil) => { const y = parseInt(yil, 10); return y > 2000 ? y >= vergiBeklenenYil() : null; }; // null = bilinmiyor
 const eskiBelge = (tur, tarih) => { const ay = TURLER[tur]?.ay; if (!ay || !ymdOk(tarih)) return false; const s = new Date(tarih + 'T12:00:00Z'); s.setUTCMonth(s.getUTCMonth() + ay); return Date.now() > s.getTime(); };
 
@@ -141,7 +144,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) =>
   const unvan = String(json.unvan || '').replace(/\s+/g, ' ').trim();
   const vg = json.belge === 'vergi' ? vergiGuncel(json.sonYil) : undefined;
   const eskiMi = json.belge === 'vergi' ? vg === false : eskiBelge(json.belge, json.tarih);
-  const vergiSatir = json.belge !== 'vergi' ? '' : vg === null ? '\n⚠️ Levhadaki beyan yılı okunamadı — güncel mi elle kontrol edin' : vg ? `\n📅 Son beyan yılı: ${json.sonYil} ✅ güncel` : `\n📅 Son beyan yılı: ${json.sonYil} ⚠️ güncel değil — ${vergiBeklenenYil()} yılı beyanını gösteren levha gerekli (dijital.gib.gov.tr)`;
+  const vergiSatir = json.belge !== 'vergi' ? '' : vg === null ? '\n⚠️ Levhadaki beyan yılı okunamadı — güncel mi elle kontrol edin' : vg ? `\n📅 Son beyan yılı: ${json.sonYil} ✅ güncel${vergiGecis() && parseInt(json.sonYil, 10) < new Date().getFullYear() - 1 ? ` — ama ${new Date().getFullYear() - 1} levhası çıktı/çıkıyor, 31 Mayıs'a kadar yenisini alın` : ''}` : `\n📅 Son beyan yılı: ${json.sonYil} ⚠️ güncel değil — ${vergiBeklenenYil()} yılı beyanını gösteren levha gerekli (dijital.gib.gov.tr)`;
   const head = `🏢 *${tur.ad}*\n${esc(titleCaseTr(unvan) || '—')}${ymdOk(json.tarih) ? `\n📅 Belge tarihi: ${dmy(json.tarih)}${eskiMi ? ` ⚠️ ${tur.ay} aydan eski — konsolosluk güncel belge ister` : tur.ay ? ` ✅ geçerli (${dmy(sonGun(json.tarih, tur.ay))} tarihine kadar)` : ''}` : tur.ay ? `\n⚠️ Belgenin tarihi okunamadı — ${tur.ay} ay kuralını elle kontrol edin` : ''}${vergiSatir}`;
   if (!unvan) return `${head}\n\n⚠️ Firma unvanı okunamadı — yüklenmedi.`;
   const map = await dtoMap();

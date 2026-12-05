@@ -3523,10 +3523,12 @@ function FirmaBelgeleri({ companyName }) {
   const docs = Object.entries(d.docs || {}).filter(([k]) => FIRMA_BELGE_AD[k]);
   const durum = (k, tarih, yil) => {
     if (k === 'vergi') {
-      // Mayıs'tan itibaren geçen yılın beyanı olmalı (bot ile aynı kural, sirketbelge.js vergiBeklenenYil)
-      const n = new Date(); const bek = n.getMonth() >= 4 ? n.getFullYear() - 1 : n.getFullYear() - 2;
+      // Yeni levha nisan (şahıs) / mayıs (Ltd-AŞ) oluşur, en geç 31 Mayıs'a kadar alınır → 1 Haziran'dan itibaren geçen yılın levhası şart
+      // (bot ile aynı kural, sirketbelge.js vergiBeklenenYil)
+      const n = new Date(); const bek = n.getMonth() >= 5 ? n.getFullYear() - 1 : n.getFullYear() - 2;
+      const gecis = (n.getMonth() === 3 || n.getMonth() === 4) && yil < n.getFullYear() - 1;
       if (!yil) return { t: 'beyan yılı bilinmiyor — elle kontrol edin', c: '#f59e0b' };
-      return yil >= bek ? { t: `son beyan ${yil} · güncel`, c: '#10b981' } : { t: `son beyan ${yil} · güncel değil (${bek} gerekli)`, c: '#ef4444' };
+      return yil >= bek ? { t: `son beyan ${yil} · güncel${gecis ? ` — 31 Mayıs'a kadar ${n.getFullYear() - 1} levhasını alın` : ''}`, c: gecis ? '#f59e0b' : '#10b981' } : { t: `son beyan ${yil} · güncel değil (${bek} gerekli)`, c: '#ef4444' };
     }
     const ay = FIRMA_BELGE_AD[k][1];
     if (!ay) return { t: tarih ? formatDate(tarih) : '', c: '#94a3b8' };
