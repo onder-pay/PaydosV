@@ -15,7 +15,8 @@ const words = (s) => normTr(s).split(/[^a-z0-9]+/).filter(Boolean);
 const lastWord = (s) => words(s).pop() || '';
 
 // PDF metni fuar kartına benziyor mu (Almanca/İngilizce sabit ibareler — Türkçe değil; yine normTr ile katlanır)
-const looksLikeFuar = (text) => /ausstellerausweis|aussteller|exhibitor|besucherausweis|fachbesucher|visitor (badge|pass|ticket)|eintrittskarte|e-?ticket|admission|messe ?frankfurt|fair ?ticket|badge/.test(normTr(text));
+// Uçak e-biletine takılmasın diye yalnız fuara özgü ibareler ("ticket" tek başına yetmez)
+const looksLikeFuar = (text) => /ausstellerausweis|aussteller|exhibitor|besucherausweis|besucher|fachbesucher|\bvisitor\b|einmaleintritt|single entry|dauerkarte|tageskarte|day ticket|eintrittskarte|please fold your printout|messe ?frankfurt|fair ?ticket|trade ?fair/.test(normTr(text));
 
 const PROMPT = `Bu bir fuar katilim karti / fuar bileti. SADECE gecerli JSON dondur:
 {"type":"fuar","fuarAdi":"","sehir":"","ulke":"","start":"YYYY-MM-DD","end":"YYYY-MM-DD","firstName":"","lastName":"","firma":"","kartNo":"","kartTuru":"exhibitor|visitor|ticket"}
@@ -23,6 +24,7 @@ const PROMPT = `Bu bir fuar katilim karti / fuar bileti. SADECE gecerli JSON don
 - ulke: Turkce (Almanya, Fransa, Italya...). Tarihler fuar tarihleri ("12.01. - 15.01.2027" → start 2027-01-12, end 2027-01-15)
 - Isim: kartta genelde SOYAD ustte/BUYUK, AD altta (orn "ÖZSOY" / "KEMAL" → lastName ÖZSOY, firstName KEMAL). Turkce harfleri AYNEN yaz
 - firma: kart sahibinin firmasi (orn "Myhome Tekstil ... Ltd. Sti."), kartNo: kartin numarasi/barkod numarasi
+- kartTuru: "EXHIBITOR / Aussteller" → exhibitor; "VISITOR / Besucher / 1-day ticket / Einmaleintritt" → visitor
 - Fuar karti / bileti DEGILSE {"type":"none"} dondur. Tahmin etme.`;
 
 // Metinden (PDF) — ai(key, msgs, max) index.js'teki çağrı
@@ -48,7 +50,8 @@ const veYukle = async ({ vdb, veUpload, veId, buf, mime, fuarAdi, slots = SLOTLA
   const liste0 = Array.isArray(d0.evrakListesi) ? d0.evrakListesi : [];
   // Hangi satır: fuar satırı boş (ya da reddedilmiş) ise o, değilse yeni satır
   const bos = (e) => !e.dosyaUrl || e.durum === 'reddedildi';
-  const hedef = liste0.find(e => slots.includes(e.id) && bos(e) && !(d0.musteriYuklemeleri?.[e.id]?.dosyaUrl));
+  // Tercih sırasıyla (slots sırası) ilk boş satır
+  const hedef = slots.map(id => liste0.find(e => e.id === id)).find(e => e && bos(e) && !(d0.musteriYuklemeleri?.[e.id]?.dosyaUrl));
   const evrakId = hedef ? hedef.id : `ek_${dosyaAd}_${Date.now()}`;
   const url = await veUpload(`basvurular/${veId}/${evrakId}-${Date.now()}-${dosyaAd}.${ext}`, buf, mime);
   let satir = '';
@@ -74,7 +77,8 @@ const handleFuarKart = async ({ db, vdb, json, file, crmUpload, veUpload }) => {
   const ad = `${json.firstName || ''} ${json.lastName || ''}`.replace(/\s+/g, ' ').trim();
   const fuar = String(json.fuarAdi || '').trim();
   const tarih = ymdOk(json.start) ? `${dmy(json.start)}${ymdOk(json.end) ? ` – ${dmy(json.end)}` : ''}` : '';
-  const headFor = (nm) => `🎪 *Fuar katılım kartı*${fuar ? ` — ${esc(fuar)}` : ''}${tarih ? `\n🗓 ${tarih}${json.sehir ? ` · ${esc(json.sehir)}` : ''}` : ''}\n👤 ${esc(titleCaseTr(nm) || '—')}${json.firma ? `\n🏢 ${esc(json.firma)}` : ''}`;
+  const kartAd = /visitor|ticket|besucher/.test(normTr(json.kartTuru || '')) ? 'Fuar giriş bileti' : 'Fuar katılım kartı';
+  const headFor = (nm) => `🎪 *${kartAd}*${fuar ? ` — ${esc(fuar)}` : ''}${tarih ? `\n🗓 ${tarih}${json.sehir ? ` · ${esc(json.sehir)}` : ''}` : ''}\n👤 ${esc(titleCaseTr(nm) || '—')}${json.firma ? `\n🏢 ${esc(json.firma)}` : ''}`;
   if (!json.lastName && !json.firstName) return `${headFor('')}\n\n⚠️ Kartta isim okunamadı — kaydedilmedi.`;
 
   // Kişi: açık başvurular, ad sırasız (kartta soyad önce), soyad şartı
@@ -115,7 +119,10 @@ const handleFuarKart = async ({ db, vdb, json, file, crmUpload, veUpload }) => {
   if (!veId) lines.push('⚠️ Bu başvurunun Vize Evrak linki yok — kart Vize Evrak\'a yüklenemedi (CRM\'den link oluşturup kartı tekrar atın)');
   else if (!vdb) lines.push('⚠️ Vize Evrak bağlantısı yok — kart yalnız CRM\'e kaydedildi');
   else {
-    try { lines.push((await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, fuarAdi: fuar })).text); }
+    // Ziyaretçi bileti → "Fuar barkodlu giriş bileti" satırı; katılımcı (exhibitor) kartı → "davetiye / fuar katılım" satırı
+    const ziyaretci = /visitor|ticket|besucher/.test(normTr(json.kartTuru || ''));
+    const etiket = ziyaretci ? 'Fuar giriş bileti' : 'Fuar katılım kartı';
+    try { lines.push((await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, fuarAdi: fuar, slots: ziyaretci ? ['fuar_bileti_ek', 'davetiye_fuar'] : SLOTLAR, yeniAd: `${etiket}${fuar ? ` (${fuar})` : ''}`, not: `Telegram botu: ${etiket.toLocaleLowerCase('tr-TR')}`, dosyaAd: ziyaretci ? 'fuar_bileti' : 'fuar_karti' })).text); }
     catch (e) { console.error('[fuar] Vize Evrak:', e); lines.push(`⚠️ Vize Evrak'a yüklenemedi: ${esc(String(e.message || e).slice(0, 100))}`); }
   }
   return `${headFor(v.customerName || ad)}\n\n${lines.join('\n')}`;
