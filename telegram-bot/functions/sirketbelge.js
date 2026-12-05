@@ -132,7 +132,7 @@ const firmaBelgeleriniEkle = async ({ db, vdb, veUpload, readFile, veId, company
     if (tur === 'vergi' && vergiGuncel(b.yil) === false) { out.push(`⚠️ Vergi levhası güncel değil (son beyan ${b.yil}, ${vergiBeklenenYil()} gerekli) — eklenmedi, yenisini atın`); continue; }
     try {
       const buf = await readFile(b.path);
-      await veYukle({ vdb, veUpload, veId, buf, mime: b.mime || 'application/pdf', slots: T.slots, yeniAd: `${T.ad} (firma)`, not: `Firma belgelerinden otomatik (${b.tarih ? dmy(b.tarih) : 'tarihsiz'})`, dosyaAd: T.dosya });
+      await veYukle({ vdb, veUpload, veId, buf, mime: b.mime || 'application/pdf', slots: T.slots, yeniAd: `${T.ad} (firma)`, not: `Firma belgelerinden otomatik (${b.tarih ? dmy(b.tarih) : 'tarihsiz'})`, dosyaAd: T.dosya, degistir: 'hep' });
       out.push(`🗄 ${T.ad} firma belgelerinden eklendi`);
     } catch (e) { console.warn('[firma] ekleme:', tur, e.message); out.push(`⚠️ ${T.ad} eklenemedi: ${String(e.message || e).slice(0, 60)}`); }
   }
@@ -172,7 +172,7 @@ const handleSirketBelge = async ({ db, vdb, json, file, veUpload, crmStore }) =>
     if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi`); continue; }
     if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
     try {
-      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ' — güncel değil!' : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi' });
+      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: tur.slots, yeniAd: `${tur.ad} (Telegram)`, not: `Telegram botu: ${tur.ad}${eskiMi ? ' — güncel değil!' : ''}`, dosyaAd: tur.dosya, kaynak: 'basvuru_sahibi', degistir: 'hep' });
       lines.push(r.ok ? `✅ ${nm} — yüklendi (kontrol bekliyor)` : `⚠️ ${nm} — ${r.text.replace(/^⚠️\s*/, '')}`);
     } catch (e) { console.error('[sirket] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
   }

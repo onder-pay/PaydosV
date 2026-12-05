@@ -325,6 +325,15 @@ const tg = async (token, method, body) => {
   });
   return r.json();
 };
+// Markdown'lı mesaj Telegram'ca reddedilirse (biçim hatası: tek '*', '_' …) cevap kaybolmasın — düz metin olarak tekrar
+const tgMd = async (T, method, body) => {
+  const r = await tg(T, method, { ...body, parse_mode: 'Markdown' });
+  if (r && r.ok === false && /parse|entit/i.test(String(r.description || ''))) {
+    console.warn('[BOT] Markdown reddedildi, düz metin gönderiliyor:', r.description);
+    return tg(T, method, { ...body, text: String(body.text || '').replace(/[*_`]/g, '') });
+  }
+  return r;
+};
 
 const dlPhoto = async (token, fid) => {
   const f = await tg(token, 'getFile', { file_id: fid });
@@ -1661,12 +1670,12 @@ exports.telegramBot = functions
         const F = require('./fuarkart');
         if (vfs) {
           const text = await V.handleVfs({ db: cfg.db, vfs });
-          await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+          await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (require('./kisibelge').turOfText(ptext)) {
           // 👤 Kişisel e-Devlet belgesi (ikametgâh, SGK dökümü, nüfus kayıt) → TC ile kişi → Vize Evrak (bkz. kisibelge.js)
           const KB = require('./kisibelge');
           const text = await KB.handleKisiBelge({ db: cfg.db, vdb: getVizeEvrakDb(), veUpload, text: ptext, tur: KB.turOfText(ptext), file: { buf, mime: 'application/pdf' }, ai, key: K, genId, placeTr });
-          await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+          await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (ptext.replace(/\s+/g, '').length < 40) {
           // Taranmış PDF (içinde metin yok — oda belgesi / sicil gazetesi tarayıcıdan): dosyanın kendisi yapay zekâya gider
           const SB = require('./sirketbelge');
@@ -1682,7 +1691,7 @@ exports.telegramBot = functions
           } else if (j && j.type === 'fuar') {
             text = await F.handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json: j, file: { buf, mime: 'application/pdf' }, crmUpload: storeFile, veUpload });
           }
-          if (text) await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+          if (text) await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
         } else if (require('./sirketbelge').turOfText(ptext)) {
           // 🏢 Şirket belgesi PDF'i (oda faaliyet, vergi levhası…) → firmadaki açık başvuruların Vize Evrak'ına (bkz. sirketbelge.js)
           const SB = require('./sirketbelge');
@@ -1690,14 +1699,14 @@ exports.telegramBot = functions
           if (json) {
             if (!TURLER_OK.includes(json.belge)) json.belge = SB.turOfText(ptext);
             const text = await SB.handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf, mime: 'application/pdf' }, veUpload, crmStore: storeFileP });
-            await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+            await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
           } else await tg(T, 'sendMessage', { chat_id: msg.chat.id, text: '⚠️ Şirket belgesi tanındı ama firma unvanı okunamadı — Vize Evrak\'a elle yükleyin.', reply_to_message_id: msg.message_id });
         } else if (F.looksLikeFuar(ptext)) {
           // 🎪 Fuar katılım kartı PDF'i → başvuruya fuar bilgisi + Vize Evrak'a yükleme (bkz. fuarkart.js)
           const json = await F.readFromText(ai, K, ptext);
           if (json) {
             const text = await F.handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf, mime: 'application/pdf' }, crmUpload: storeFile, veUpload });
-            await tg(T, 'sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'Markdown', reply_to_message_id: msg.message_id });
+            await tgMd(T, 'sendMessage', { chat_id: msg.chat.id, text, reply_to_message_id: msg.message_id });
           }
         }
       } catch (e) {
@@ -1743,28 +1752,28 @@ exports.telegramBot = functions
     if (dtype === 'sirket') {
       if (!TURLER_OK.includes(json.belge)) json.belge = 'oda';
       const text = await require('./sirketbelge').handleSirketBelge({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' }, veUpload, crmStore: storeFileP });
-      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
+      await tgMd(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text });
       return res.status(200).send('OK');
     }
 
     // 🎪 Fuar katılım kartı (fotoğraf): başvuruya fuar bilgisi + Vize Evrak'a yükleme — bkz. fuarkart.js
     if (dtype === 'fuar') {
       const text = await require('./fuarkart').handleFuarKart({ db: cfg.db, vdb: getVizeEvrakDb(), json, file: { buf: Buffer.from(b64, 'base64'), mime: 'image/jpeg' }, crmUpload: storeFile, veUpload });
-      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
+      await tgMd(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text });
       return res.status(200).send('OK');
     }
 
     // ❌ Vize ret mektubu: başvuruyu "Reddedildi" yap, gerekçe + sonuç günü yaz — bkz. retmektup.js
     if (dtype === 'ret') {
       const text = await require('./retmektup').handleRetMektup({ db: cfg.db, json, b64, toStorage });
-      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
+      await tgMd(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text });
       return res.status(200).send('OK');
     }
 
     // 🧾 iDATA teslim fişi: kişiyi/başvuruyu bul, takip no + fiş görseli yaz, gruba bildir (ücret yazılmaz) — bkz. idatafis.js
     if (dtype === 'idatafis') {
       const text = await require('./idatafis').handleIdataFis({ db: cfg.db, json, b64, toStorage });
-      await tg(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text, parse_mode: 'Markdown' });
+      await tgMd(T, 'editMessageText', { chat_id: chatId, message_id: lmid, text });
       return res.status(200).send('OK');
     }
 

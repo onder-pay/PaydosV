@@ -130,7 +130,7 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file, ai, key, ge
   if (!tcs.length) return `${head}\n\n⚠️ Belgenin sahibinin T.C. kimlik no'su okunamadı${tcsOf(text).length > 1 ? ' (belgede birden çok kişi var)' : ''} — Vize Evrak'a elle yükleyin.`;
   const custs = (await db.collection('customers').get()).docs.map(d => ({ ...d.data(), _docId: d.id }));
   const cs = custs.filter(c => tcs.includes(String(c.tcKimlik || '').trim()));
-  const tcGizli = (t) => `${t.slice(0, 3)}*****${t.slice(8)}`;
+  const tcGizli = (t) => `${t.slice(0, 3)}•••••${t.slice(8)}`; // '*' Telegram Markdown'ı bozar (mesaj hiç gitmiyordu)
   if (!cs.length) return `${head}\n🆔 TC ${tcGizli(tcs[0])}\n\n⚠️ Bu TC ile CRM'de müşteri yok (müşteri kartında TC boş olabilir) — yüklenmedi.`;
   const c = cs[0];
   const ad = `${c.firstName || ''} ${c.lastName || ''}`.trim();
@@ -156,7 +156,7 @@ const handleKisiBelge = async ({ db, vdb, veUpload, text, tur, file, ai, key, ge
     if (!veId) { lines.push(`⚠️ ${nm} — Vize Evrak linki yok, yüklenmedi`); continue; }
     if (!vdb) { lines.push(`⚠️ ${nm} — Vize Evrak bağlantısı yok`); continue; }
     try {
-      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: T.slots, yeniAd: `${T.ad} (Telegram)`, not: `Telegram botu${tarih ? ` — ${dmy(tarih)} tarihli` : ''}`, dosyaAd: T.dosya });
+      const r = await veYukle({ vdb, veUpload, veId, buf: file.buf, mime: file.mime, slots: T.slots, yeniAd: `${T.ad} (Telegram)`, not: `Telegram botu${tarih ? ` — ${dmy(tarih)} tarihli` : ''}`, dosyaAd: T.dosya, degistir: 'hep' });
       lines.push(r.ok ? `✅ ${nm} — Vize Evrak'a yüklendi (kontrol bekliyor)${sure}` : `⚠️ ${nm} — ${r.text.replace(/^⚠️\s*/, '')}`);
     } catch (e) { console.error('[kisi] Vize Evrak:', e); lines.push(`⚠️ ${nm} — yüklenemedi: ${esc(String(e.message || e).slice(0, 80))}`); }
   }

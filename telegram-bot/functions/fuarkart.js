@@ -41,7 +41,10 @@ const veIdOf = (link) => (String(link || '').match(/#\/yukle\/([\w-]{6,80})/) ||
 const SLOTLAR = ['davetiye_fuar', 'fuar_bileti_ek'];
 
 // Vize Evrak'a yükle → { ok, text }. slots: tercih edilen evrak satırları (boşsa), yoksa yeni satır yeniAd
-const veYukle = async ({ vdb, veUpload, veId, buf, mime, fuarAdi, slots = SLOTLAR, yeniAd, not = 'Telegram botu: fuar katılım kartı', dosyaAd = 'fuar_karti', kaynak = 'basvuru_sahibi' }) => {
+// degistir: satır doluysa yeni satır açmak yerine dosyayı yenile — 'hep' (aynı tür belge, yenisi eskisinin yerine: e-Devlet / şirket
+// belgeleri) ya da 'bot' (yalnız önceki dosyayı bot yüklediyse: fuar bileti, müşterinin davetiyesinin üzerine yazılmasın).
+// Vizecinin ONAYLADIĞI dosyanın üzerine hiçbir zaman yazılmaz.
+const veYukle = async ({ vdb, veUpload, veId, buf, mime, fuarAdi, slots = SLOTLAR, yeniAd, not = 'Telegram botu: fuar katılım kartı', dosyaAd = 'fuar_karti', kaynak = 'basvuru_sahibi', degistir = 'bot' }) => {
   const ref = vdb.collection('basvurular').doc(veId);
   const snap = await ref.get();
   if (!snap.exists) return { ok: false, text: '⚠️ Vize Evrak kaydı bulunamadı (link eski olabilir) — kart yalnız CRM\'e kaydedildi' };
@@ -51,7 +54,12 @@ const veYukle = async ({ vdb, veUpload, veId, buf, mime, fuarAdi, slots = SLOTLA
   // Hangi satır: fuar satırı boş (ya da reddedilmiş) ise o, değilse yeni satır
   const bos = (e) => !e.dosyaUrl || e.durum === 'reddedildi';
   // Tercih sırasıyla (slots sırası) ilk boş satır
-  const hedef = slots.map(id => liste0.find(e => e.id === id)).find(e => e && bos(e) && !(d0.musteriYuklemeleri?.[e.id]?.dosyaUrl));
+  const botunku = (e) => /^(telegram botu|firma belgelerinden)/.test(normTr(e.vizeciNotu || ''));
+  const yenilenir = (e) => e.durum !== 'onaylandi' && (degistir === 'hep' || (degistir === 'bot' && botunku(e)));
+  // Önceki tekrar yüklemelerde açılmış "(Telegram)" / "(firma)" ek satırları da aynı belgenin yeri sayılır
+  const ekSatirlar = liste0.filter(e => e.eklenen && String(e.id).startsWith(`ek_${dosyaAd}_`));
+  const adaylar = [...slots.map(id => liste0.find(e => e.id === id)).filter(Boolean), ...ekSatirlar];
+  const hedef = adaylar.find(e => bos(e) && !(d0.musteriYuklemeleri?.[e.id]?.dosyaUrl)) || adaylar.find(yenilenir);
   const evrakId = hedef ? hedef.id : `ek_${dosyaAd}_${Date.now()}`;
   const url = await veUpload(`basvurular/${veId}/${evrakId}-${Date.now()}-${dosyaAd}.${ext}`, buf, mime);
   let satir = '';
